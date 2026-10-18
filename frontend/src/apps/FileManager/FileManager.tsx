@@ -16,6 +16,7 @@ import { FileTree } from './FileTree'
 import { FilePreview } from './FilePreview'
 import { FileContextMenu } from './FileContextMenu'
 import { UploadModal } from './UploadModal'
+import { DeleteDialog } from './DeleteDialog'
 
 export interface FileEntry {
   name: string
@@ -61,6 +62,7 @@ export function FileManager({ windowId }: FileManagerProps) {
   const [parentPath, setParentPath] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const [deleteItems, setDeleteItems] = useState<FileEntry[] | null>(null)
   const [viewMode, setViewMode] = useState<ViewMode>('list')
   const [showViewDropdown, setShowViewDropdown] = useState(false)
   const [selectedItems, setSelectedItems] = useState<Set<string>>(new Set())
@@ -230,18 +232,10 @@ export function FileManager({ windowId }: FileManagerProps) {
     }
   }
 
-  const handleDelete = async () => {
+  // Asks first; failures (incl. "needs administrator") are shown by the dialog
+  const handleDelete = () => {
     const items = getSelectedEntries()
-    if (items.length === 0) return
-    try {
-      await api('/api/files/delete', {
-        method: 'POST',
-        body: JSON.stringify({ paths: items.map((i) => i.path) }),
-      })
-      loadDirectory(currentPath)
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Delete failed')
-    }
+    if (items.length > 0) setDeleteItems(items)
   }
 
   const handleNewFolder = async () => {
@@ -436,7 +430,9 @@ export function FileManager({ windowId }: FileManagerProps) {
       if (!containerRef.current?.contains(document.activeElement) &&
           document.activeElement !== document.body) return
 
-      if (e.key === 'Delete' || e.key === 'Backspace') {
+      const target = e.target as HTMLElement | null
+      const typing = !!target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
+      if ((e.key === 'Delete' || e.key === 'Backspace') && !typing && !deleteItems) {
         if (selectedItems.size > 0) handleDelete()
       }
       if ((e.ctrlKey || e.metaKey) && e.key === 'c') handleCopy()
@@ -763,6 +759,16 @@ export function FileManager({ windowId }: FileManagerProps) {
 
       {/* Upload progress modal */}
       <UploadModal />
+
+      {deleteItems && (
+        <DeleteDialog
+          items={deleteItems}
+          onClose={(changed) => {
+            setDeleteItems(null)
+            if (changed) loadDirectory(currentPath)
+          }}
+        />
+      )}
 
       {/* Cross-window drop dialog */}
       {dropDialog && (

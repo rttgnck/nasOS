@@ -231,9 +231,38 @@ SVCXML
     rm -f "/etc/avahi/services/nasos-app-${APP_ID}.service"
     ;;
 
+  delete-path)
+    # File Manager "delete as administrator" (password re-checked by the backend first).
+    # Only things *inside* a share, a mounted disk or a home folder; never those folders
+    # themselves, never system paths. Usage: share-helper.sh delete-path <absolute path>
+    TARGET="${1:?Usage: share-helper.sh delete-path <path>}"
+    NAME="$(basename -- "$TARGET")"
+    if [[ "$TARGET" != /* || "$NAME" == "." || "$NAME" == ".." || "$NAME" == "/" ]]; then
+      echo "Invalid path" >&2; exit 1
+    fi
+    # Resolve the parent (so symlinked folders can't point us elsewhere) but keep the last
+    # component as-is: rm removes a symlink itself, never what it points to.
+    PARENT="$(realpath -e -- "$(dirname -- "$TARGET")" 2>/dev/null)" || { echo "Not found" >&2; exit 1; }
+    REAL="${PARENT%/}/$NAME"
+    [[ -e "$REAL" || -L "$REAL" ]] || { echo "Not found" >&2; exit 1; }
+    ALLOWED=0
+    case "$REAL" in
+      /srv/nasos/shares/?*) ALLOWED=1 ;;
+      /home/*/?*) ALLOWED=1 ;;
+      /mnt/*/?*)
+        # Must be on a disk actually mounted under /mnt (not an empty folder on the SD card)
+        MNT="$(findmnt -n -o TARGET --target "$PARENT" 2>/dev/null)"
+        [[ "$MNT" == /mnt/?* ]] && ALLOWED=1 ;;
+    esac
+    if [[ "$ALLOWED" -ne 1 ]]; then
+      echo "Refusing to delete outside shares, mounted disks and home folders: $REAL" >&2; exit 1
+    fi
+    rm -rf --one-file-system -- "$REAL"
+    ;;
+
   *)
     echo "Unknown command: $CMD" >&2
-    echo "Usage: share-helper.sh {write-smb|reload-smb|write-exports|reload-nfs|add-smb-user|del-smb-user|set-password|create-user|delete-user|mkdir-share|add-user-groups|ufw-allow|write-app-mdns|remove-app-mdns}" >&2
+    echo "Usage: share-helper.sh {write-smb|reload-smb|write-exports|reload-nfs|add-smb-user|del-smb-user|set-password|create-user|delete-user|mkdir-share|add-user-groups|ufw-allow|write-app-mdns|remove-app-mdns|delete-path}" >&2
     exit 1
     ;;
 esac

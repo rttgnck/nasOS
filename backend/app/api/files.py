@@ -3,7 +3,9 @@ import json
 import logging
 import mimetypes
 import os
+import platform
 import shutil
+import subprocess
 import uuid
 from pathlib import Path
 
@@ -17,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 _log = logging.getLogger(__name__)
 
 from app.core.database import get_db
+from app.core.security import get_current_user
 from app.models.share import Share
 from app.services.sata_storage_service import get_mounted_volumes, scan_and_automount
 
@@ -442,25 +445,117 @@ async def make_directory(req: MkdirRequest):
     return {"status": "ok", "path": prefix + str(target.relative_to(root))}
 
 
+def _delete_path(target: Path) -> tuple[str | None, bool]:
+    """Delete a file or folder tree. Returns (error message or None, needs_admin)."""
+    problems: list[BaseException] = []
+
+    def onerror(_func, _path, exc_info):
+        problems.append(exc_info[1])
+
+    try:
+        if target.is_dir() and not target.is_symlink():
+            shutil.rmtree(str(target), onerror=onerror)
+        else:
+            target.unlink()
+    except OSError as e:
+        problems.append(e)
+    if not problems:
+        return None, False
+    if any(isinstance(p, PermissionError) for p in problems):
+        # Usually files created by root (e.g. by a Docker container)
+        return "Permission denied: some files belong to another user", True
+    first = problems[0]
+    reason = getattr(first, "strerror", None) or str(first)
+    return f"Could not delete: {reason}", False
+
+
+def _is_root_location(target: Path, frontend_path: str) -> bool:
+    """A share, disk or home folder itself (not something inside it)."""
+    root, _ = _resolve_root_and_rel(frontend_path)
+    return target.resolve() == root.resolve()
+
+
 @router.post("/delete")
 async def delete_files(req: DeleteRequest):
+    """Delete files/folders. Failures are listed per path; `needs_admin` marks permission problems
+    the UI can retry with /delete-admin."""
     deleted = []
     errors = []
     for p in req.paths:
         target = _safe_path(p)
-        if not target.exists():
-            errors.append({"path": p, "error": "Not found"})
+        if not target.exists() and not target.is_symlink():
+            errors.append({"path": p, "error": "Not found", "needs_admin": False})
             continue
-        try:
-            if target.is_dir():
-                shutil.rmtree(str(target))
-            else:
-                target.unlink()
+        if _is_root_location(target, p):
+            errors.append({"path": p, "error": "A whole share, disk or home folder can't be deleted here",
+                           "needs_admin": False})
+            continue
+        error, needs_admin = await asyncio.to_thread(_delete_path, target)
+        if error:
+            errors.append({"path": p, "error": error, "needs_admin": needs_admin})
+        else:
             deleted.append(p)
-        except PermissionError:
-            errors.append({"path": p, "error": "Permission denied"})
 
     return {"deleted": deleted, "errors": errors}
+
+
+class AdminDeleteRequest(BaseModel):
+    paths: list[str]
+    password: str
+
+
+@router.post("/delete-admin")
+async def delete_files_admin(req: AdminDeleteRequest, request: Request,
+                             current_user: dict = Depends(get_current_user)):
+    """Delete items the nasOS service can't, after re-checking the user's password.
+
+    Only administrators (members of the sudo group) may do this. The privileged helper
+    re-validates every path: it must be inside a share, a mounted disk or a home folder.
+    """
+    from app.api.auth import _check_rate_limit, _record_attempt, authenticate_user
+
+    client_ip = request.client.host if request.client else "unknown"
+    _check_rate_limit(client_ip)
+    user = await asyncio.to_thread(authenticate_user, current_user["username"], req.password)
+    if not user:
+        _record_attempt(client_ip)
+        raise HTTPException(status_code=403, detail="Wrong password")
+    if "sudo" not in user.get("groups", []):
+        raise HTTPException(status_code=403, detail="Only administrators can delete files that belong to other users")
+
+    deleted, errors = [], []
+    for p in req.paths:
+        target = _safe_path(p)
+        if not target.exists() and not target.is_symlink():
+            errors.append({"path": p, "error": "Not found"})
+            continue
+        if _is_root_location(target, p):
+            errors.append({"path": p, "error": "A whole share, disk or home folder can't be deleted here"})
+            continue
+        # Absolute path without following a symlink at the end (the helper removes the link itself)
+        abs_path = str(target.parent.resolve() / target.name)
+        ok, detail = await asyncio.to_thread(_admin_delete, abs_path)
+        if ok:
+            _log.info("admin delete by %s: %s", current_user["username"], abs_path)
+            deleted.append(p)
+        else:
+            errors.append({"path": p, "error": detail})
+    return {"deleted": deleted, "errors": errors}
+
+
+def _admin_delete(abs_path: str) -> tuple[bool, str]:
+    if platform.system() != "Linux":
+        # Dev (macOS): no root helper; just delete
+        error, _ = _delete_path(Path(abs_path))
+        return (error is None, error or "")
+    try:
+        result = subprocess.run(["sudo", "/opt/nasos/scripts/share-helper.sh", "delete-path", abs_path],
+                                capture_output=True, text=True, timeout=600)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return False, f"Could not run the delete helper: {e}"
+    if result.returncode != 0:
+        return False, (result.stderr or result.stdout).strip() or f"exit code {result.returncode}"
+    return True, ""
 
 
 # --- Upload / Download ---
