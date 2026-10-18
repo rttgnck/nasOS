@@ -492,6 +492,16 @@ def _remove_mdns(app_id: str) -> None:
         _helper("remove-app-mdns", app_id)
 
 
+def _docker(cmd: list[str]) -> None:
+    """Run a docker command; on failure raise RuntimeError carrying docker's own error text."""
+    proc = subprocess.run(cmd, capture_output=True, text=True)
+    if proc.returncode != 0:
+        lines = [l for l in (proc.stderr or proc.stdout or "").strip().splitlines() if l.strip()]
+        detail = lines[-1] if lines else f"exit code {proc.returncode}"
+        _log.warning("%s failed: %s", " ".join(cmd[:2]), detail)
+        raise RuntimeError(detail.removeprefix("docker: ").removeprefix("Error response from daemon: "))
+
+
 def _image_present(image: str) -> bool:
     return subprocess.run(
         ["docker", "image", "inspect", image],
@@ -502,8 +512,8 @@ def _image_present(image: str) -> bool:
 def _pull_image(image: str) -> None:
     """Pull the image, falling back to a locally built copy when the registry is unreachable."""
     try:
-        subprocess.check_call(["docker", "pull", image])
-    except subprocess.CalledProcessError:
+        _docker(["docker", "pull", image])
+    except RuntimeError:
         if not _image_present(image):
             raise
         _log.warning("docker pull %s failed; using the local image", image)
@@ -546,8 +556,8 @@ def install_app(app_id: str) -> dict:
 
     try:
         _pull_image(app["image"])
-        subprocess.check_call(build_run_cmd(app))
-    except (subprocess.CalledProcessError, FileNotFoundError) as e:
+        _docker(build_run_cmd(app))
+    except (RuntimeError, FileNotFoundError) as e:
         return {"ok": False, "error": str(e)}
 
     warnings = _open_firewall(app.get("firewall_ports", [])) + _write_mdns(app)

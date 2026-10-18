@@ -279,15 +279,18 @@ function ContainerLogs({ containerId, containerName }: { containerId: string; co
 
 export function CatalogView() {
   const [apps, setApps] = useState<CatalogApp[]>([])
-  const [installed, setInstalled] = useState<Set<string>>(new Set())
+  // container name -> container id, for installed catalog apps
+  const [installed, setInstalled] = useState<Map<string, string>>(new Map())
   const [installing, setInstalling] = useState<string | null>(null)
+  const [uninstalling, setUninstalling] = useState<string | null>(null)
+  const [confirmUninstall, setConfirmUninstall] = useState<string | null>(null)
   const [justInstalled, setJustInstalled] = useState<string | null>(null)
   const [filter, setFilter] = useState('')
 
   const loadInstalled = useCallback(async () => {
     try {
       const d = await api<{ containers: Container[] }>('/api/docker/containers')
-      setInstalled(new Set(d.containers.map((c) => c.name)))
+      setInstalled(new Map(d.containers.map((c) => [c.name, c.id])))
     } catch { /* ignore */ }
   }, [])
 
@@ -315,11 +318,39 @@ export function CatalogView() {
         notify('App Installed with Warnings', res.warnings.join('; '), 'warning')
       }
       setJustInstalled(appId)
-      await loadInstalled()
-    } catch {
-      notify('Install Failed', `Failed to install ${name}`, 'error')
+    } catch (e) {
+      const reason = e instanceof Error && e.message ? `: ${e.message}` : ''
+      notify('Install Failed', `Failed to install ${name}${reason}`, 'error')
     }
-    finally { setInstalling(null) }
+    finally {
+      setInstalling(null)
+      // Re-read even on failure: the container may exist from an earlier attempt
+      await loadInstalled()
+    }
+  }
+
+  const handleUninstall = async (appId: string) => {
+    const app = apps.find((a) => a.id === appId)
+    const name = app?.name || appId
+    const containerId = installed.get(appId)
+    setConfirmUninstall(null)
+    if (!containerId) return
+    setUninstalling(appId)
+    try {
+      await api(`/api/docker/containers/${containerId}`, {
+        method: 'POST',
+        body: JSON.stringify({ action: 'remove' }),
+      })
+      notify('App Uninstalled', `${name} has been uninstalled — its settings are kept for a reinstall`, 'success')
+      if (justInstalled === appId) setJustInstalled(null)
+    } catch (e) {
+      const reason = e instanceof Error && e.message ? `: ${e.message}` : ''
+      notify('Uninstall Failed', `Failed to uninstall ${name}${reason}`, 'error')
+    }
+    finally {
+      setUninstalling(null)
+      await loadInstalled()
+    }
   }
 
   const categories = [...new Set(apps.map((a) => a.category))]
@@ -366,12 +397,29 @@ export function CatalogView() {
                 )}
               </div>
               {isInstalled ? (
-                webUi ? (
-                  <button className="dk-btn dk-btn-open" onClick={() => openWebUi(app.name, webUi)}>
-                    <ExternalLink size={13} /> Open
-                  </button>
+                confirmUninstall === app.id ? (
+                  <div className="dk-app-actions dk-remove-confirm">
+                    <span>Uninstall? Settings are kept.</span>
+                    <button className="dk-btn dk-btn-danger" onClick={() => handleUninstall(app.id)}>
+                      Uninstall
+                    </button>
+                    <button className="dk-btn" onClick={() => setConfirmUninstall(null)}>Cancel</button>
+                  </div>
                 ) : (
-                  <button className="dk-btn dk-btn-install" disabled>Installed</button>
+                  <div className="dk-app-actions">
+                    {webUi && (
+                      <button className="dk-btn dk-btn-open" onClick={() => openWebUi(app.name, webUi)}>
+                        <ExternalLink size={13} /> Open
+                      </button>
+                    )}
+                    <button
+                      className="dk-btn dk-btn-danger"
+                      onClick={() => setConfirmUninstall(app.id)}
+                      disabled={uninstalling === app.id}
+                    >
+                      {uninstalling === app.id ? 'Uninstalling...' : 'Uninstall'}
+                    </button>
+                  </div>
                 )
               ) : (
                 <button

@@ -17,14 +17,22 @@ const samedia = {
 }
 
 let containers: { id: string; name: string; image: string; status: string; state: string; ports: object }[] = []
+let installFails = false
+const installedSamedia = () => [{ id: 'abc', name: 'samedia', image: samedia.image, status: 'running', state: 'running', ports: {} }]
 
 vi.mock('../hooks/useApi', () => ({
   api: vi.fn(async (path: string, opts?: RequestInit) => {
     if (path === '/api/docker/catalog') return { apps: [samedia] }
     if (path === '/api/docker/containers') return { containers }
     if (path === '/api/docker/install/samedia' && opts?.method === 'POST') {
-      containers = [{ id: 'abc', name: 'samedia', image: samedia.image, status: 'running', state: 'running', ports: {} }]
+      containers = installedSamedia()
+      if (installFails) throw new Error('Conflict. The container name "/samedia" is already in use.')
       return { ok: true, app: 'samedia', web_ui: '8097/', post_install: samedia.post_install }
+    }
+    if (path === '/api/docker/containers/abc' && opts?.method === 'POST') {
+      expect(JSON.parse(opts.body as string)).toEqual({ action: 'remove' })
+      containers = []
+      return { ok: true }
     }
     throw new Error(`unexpected ${path}`)
   }),
@@ -34,6 +42,7 @@ const { CatalogView } = await import('../apps/DockerManager/DockerManager')
 
 beforeEach(() => {
   containers = []
+  installFails = false
   useSystemStore.setState({ notifications: [] })
   useWindowStore.setState({ windows: [], focusedWindowId: null, nextZIndex: 1 })
 })
@@ -77,6 +86,29 @@ describe('CatalogView', () => {
     const win = useWindowStore.getState().windows[0]!
     expect(win.appId).toBe('web-view')
     expect(win.appMeta?.url).toBe(`http://${window.location.hostname}:8097/`)
+  })
+
+  it('uninstalls after confirmation and returns to Install', async () => {
+    containers = installedSamedia()
+    render(<CatalogView />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Uninstall' }))
+    expect(screen.getByText('Uninstall? Settings are kept.')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Uninstall' }))
+
+    expect(await screen.findByRole('button', { name: 'Install' })).toBeInTheDocument()
+    expect(useSystemStore.getState().notifications[0]!.title).toBe('App Uninstalled')
+  })
+
+  it('shows the docker error and refreshes installed state when install fails', async () => {
+    installFails = true
+    render(<CatalogView />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Install' }))
+
+    expect(await screen.findByRole('button', { name: /Open/ })).toBeInTheDocument()
+    const notif = useSystemStore.getState().notifications[0]!
+    expect(notif.title).toBe('Install Failed')
+    expect(notif.message).toContain('already in use')
   })
 
   it('uses window.open in a remote browser', async () => {

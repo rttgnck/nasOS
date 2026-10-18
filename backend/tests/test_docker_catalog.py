@@ -130,7 +130,7 @@ def test_linux_install_flow(monkeypatch):
     """install_app pulls, runs build_run_cmd, then opens the firewall and writes mDNS."""
     calls = []
     monkeypatch.setattr(docker_service, "_is_linux", True)
-    monkeypatch.setattr(docker_service.subprocess, "check_call", lambda cmd: calls.append(cmd))
+    monkeypatch.setattr(docker_service, "_docker", lambda cmd: calls.append(cmd))
     monkeypatch.setattr(docker_service, "_helper", lambda *a: calls.append(list(a)) or True)
     result = docker_service.install_app("samedia")
     assert result["ok"] and "warnings" not in result
@@ -142,7 +142,7 @@ def test_linux_install_flow(monkeypatch):
 
 def test_linux_install_firewall_failure_is_warning(monkeypatch):
     monkeypatch.setattr(docker_service, "_is_linux", True)
-    monkeypatch.setattr(docker_service.subprocess, "check_call", lambda cmd: None)
+    monkeypatch.setattr(docker_service, "_docker", lambda cmd: None)
     monkeypatch.setattr(docker_service, "_helper", lambda *a: False)
     result = docker_service.install_app("samedia")
     assert result["ok"]
@@ -162,13 +162,13 @@ def test_linux_remove_cleans_up_mdns(monkeypatch):
 def test_linux_install_uses_local_image_when_pull_fails(monkeypatch):
     calls = []
 
-    def check_call(cmd):
+    def fake_docker(cmd):
         calls.append(cmd)
         if cmd[:2] == ["docker", "pull"]:
-            raise docker_service.subprocess.CalledProcessError(1, cmd)
+            raise RuntimeError("denied")
 
     monkeypatch.setattr(docker_service, "_is_linux", True)
-    monkeypatch.setattr(docker_service.subprocess, "check_call", check_call)
+    monkeypatch.setattr(docker_service, "_docker", fake_docker)
     monkeypatch.setattr(docker_service, "_image_present", lambda image: True)
     monkeypatch.setattr(docker_service, "_helper", lambda *a: True)
     assert docker_service.install_app("samedia")["ok"]
@@ -176,10 +176,24 @@ def test_linux_install_uses_local_image_when_pull_fails(monkeypatch):
 
 
 def test_linux_install_fails_when_pull_fails_and_no_local_image(monkeypatch):
-    def check_call(cmd):
-        raise docker_service.subprocess.CalledProcessError(1, cmd)
+    def fake_docker(cmd):
+        raise RuntimeError("pull access denied")
 
     monkeypatch.setattr(docker_service, "_is_linux", True)
-    monkeypatch.setattr(docker_service.subprocess, "check_call", check_call)
+    monkeypatch.setattr(docker_service, "_docker", fake_docker)
     monkeypatch.setattr(docker_service, "_image_present", lambda image: False)
-    assert not docker_service.install_app("samedia")["ok"]
+    result = docker_service.install_app("samedia")
+    assert not result["ok"]
+    assert result["error"] == "pull access denied"
+
+
+def test_docker_error_carries_stderr(monkeypatch):
+    class Proc:
+        returncode = 125
+        stdout = ""
+        stderr = ("Unable to find image\n"
+                  "docker: Error response from daemon: Conflict. The container name \"/samedia\" is already in use.\n")
+
+    monkeypatch.setattr(docker_service.subprocess, "run", lambda *a, **k: Proc())
+    with pytest.raises(RuntimeError, match=r'^Conflict\. The container name "/samedia" is already in use\.$'):
+        docker_service._docker(["docker", "run", "x"])

@@ -5113,6 +5113,8 @@
 .dk-app-installed { font-size: 10px; color: #66bb6a; text-transform: uppercase; letter-spacing: 0.5px; margin-left: 6px; }
 .dk-app-note { font-size: 11px; color: #a5b4fc; line-height: 1.4; margin-bottom: 10px; padding: 6px 8px; border-radius: 6px; background: rgba(100, 120, 255, 0.08); }
 .dk-btn-danger { color: #ef5350; border-color: rgba(239, 83, 80, 0.3); }
+.dk-app-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.dk-btn.dk-btn-danger:disabled { opacity: 0.5; cursor: wait; }
 .dk-btn-danger:hover { background: rgba(239, 83, 80, 0.1); }
 .dk-remove-confirm { display: flex; align-items: center; gap: 6px; font-size: 11px; color: #8892b0; }
 .dk-remove-confirm .dk-btn { padding: 3px 10px; font-size: 11px; }
