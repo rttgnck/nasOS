@@ -3,7 +3,7 @@ import { renderHook, act } from '@testing-library/react'
 import { useSystemStore } from '../store/systemStore'
 import { useWindowStore } from '../store/windowStore'
 
-let updates = { checked_at: '2026-10-18T06:00:00+00:00', apps: {} as Record<string, object> }
+let updates: { checked_at: string | null; apps: Record<string, object> } = { checked_at: '2026-10-18T06:00:00+00:00', apps: {} }
 vi.mock('../hooks/useApi', () => ({ api: vi.fn(async () => updates) }))
 
 const { useAppUpdateCheck } = await import('../hooks/useAppUpdateCheck')
