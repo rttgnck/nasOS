@@ -139,7 +139,7 @@ export function Desktop() {
       }
       case 'web-view': {
         const meta = (win as any).appMeta
-        return meta?.url ? <WebView url={meta.url} /> : <PlaceholderApp appId={appId} title={title} />
+        return meta?.url ? <WebView url={meta.url} theme={!!meta.theme} /> : <PlaceholderApp appId={appId} title={title} />
       }
       default:
         return <PlaceholderApp appId={appId} title={title} />

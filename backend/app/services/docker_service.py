@@ -206,7 +206,8 @@ APP_CATALOG = [
             "PUID": "{uid}",
             "PGID": "{gid}",
         },
-        "web_ui": {"port": 8097, "path": "/"},
+        # theme: the page accepts nasOS theme colors (#theme= hash / postMessage)
+        "web_ui": {"port": 8097, "path": "/", "theme": True},
         "firewall_ports": ["8097/tcp"],
         "mdns": {"type": "_samedia._tcp", "name": "Samedia on %h", "txt": ["path=/api/v1/info"]},
         "post_install": "Open the Samedia admin page to choose media folders, then install the Samedia app on your Samsung TV.",
@@ -215,7 +216,8 @@ APP_CATALOG = [
 
 # Optional catalog keys (all entries keep working without them):
 #   env              dict[str, str]  -> -e KEY=VALUE; values may use {hostname}, {uid}, {gid}
-#   web_ui           {"port", "path"} -> "Open" button + nasos.webui.* container labels
+#   web_ui           {"port", "path", "theme"?} -> "Open" button + nasos.webui.* container labels;
+#                    theme=True: the page takes nasOS theme colors (see frontend webUi.ts)
 #   firewall_ports   ["8097/tcp"]    -> ufw allow on install (failure is a warning only)
 #   mdns             {"type", "name", "txt"} -> /etc/avahi/services file while installed
 #   post_install     str             -> message shown after a successful install
@@ -270,6 +272,7 @@ def get_containers() -> list[dict]:
                 "ports": _parse_ports(raw.get("Ports", "")),
                 "app_id": labels.get("nasos.app"),
                 "web_ui": _container_web_ui(labels),
+                "web_ui_theme": labels.get("nasos.webui.theme") == "1",
             })
         return containers
     except (subprocess.CalledProcessError, FileNotFoundError, json.JSONDecodeError):
@@ -433,6 +436,8 @@ def build_run_cmd(app: dict) -> list[str]:
     if app.get("web_ui"):
         cmd += ["--label", f"nasos.webui.port={app['web_ui']['port']}",
                 "--label", f"nasos.webui.path={app['web_ui'].get('path', '/')}"]
+        if app["web_ui"].get("theme"):
+            cmd += ["--label", "nasos.webui.theme=1"]
     for container_port, host_port in app["ports"].items():
         proto = container_port.split("/")[1] if "/" in container_port else "tcp"
         cmd += ["-p", f"{host_port}:{container_port.split('/')[0]}/{proto}"]
@@ -540,6 +545,8 @@ def install_app(app_id: str) -> dict:
         if app.get("web_ui"):
             labels["nasos.webui.port"] = str(app["web_ui"]["port"])
             labels["nasos.webui.path"] = app["web_ui"].get("path", "/")
+            if app["web_ui"].get("theme"):
+                labels["nasos.webui.theme"] = "1"
         _MOCK_CONTAINERS.append({
             "id": f"new_{app_id[:8]}",
             "name": app_id,
@@ -550,6 +557,7 @@ def install_app(app_id: str) -> dict:
             "labels": labels,
             "app_id": app_id,
             "web_ui": _container_web_ui(labels),
+            "web_ui_theme": labels.get("nasos.webui.theme") == "1",
             "cpu_percent": 0,
             "memory_mb": 0,
             "uptime": "just now",

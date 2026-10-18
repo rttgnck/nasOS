@@ -18,6 +18,8 @@ interface Container {
   app_id?: string | null
   /** "<port><path>" of the app's web page; the host is added client-side */
   web_ui?: string | null
+  /** The web page accepts nasOS theme colors */
+  web_ui_theme?: boolean
 }
 
 interface CatalogApp {
@@ -28,7 +30,7 @@ interface CatalogApp {
   icon: string
   image: string
   ports: Record<string, number>
-  web_ui?: { port: number; path: string }
+  web_ui?: { port: number; path: string; theme?: boolean }
   post_install?: string
   long_description?: string
 }
@@ -159,7 +161,7 @@ function ContainersView() {
                   {c.web_ui && c.state === 'running' && (
                     <button
                       className="dk-btn-sm"
-                      onClick={() => openWebUi(c.name, c.web_ui!)}
+                      onClick={() => openWebUi(c.name, c.web_ui!, { theme: c.web_ui_theme })}
                       title="Open web page"
                     >
                       <ExternalLink size={14} />
@@ -312,7 +314,7 @@ export function CatalogView() {
         'App Installed',
         res.post_install ? `${name} is installed. ${res.post_install}` : `${name} has been installed successfully`,
         'success',
-        webUi ? { label: `Open ${name}`, onClick: () => openWebUi(name, webUi) } : undefined,
+        webUi ? { label: `Open ${name}`, onClick: () => openWebUi(name, webUi, { theme: app?.web_ui?.theme }) } : undefined,
       )
       if (res.warnings?.length) {
         notify('App Installed with Warnings', res.warnings.join('; '), 'warning')
@@ -408,7 +410,7 @@ export function CatalogView() {
                 ) : (
                   <div className="dk-app-actions">
                     {webUi && (
-                      <button className="dk-btn dk-btn-open" onClick={() => openWebUi(app.name, webUi)}>
+                      <button className="dk-btn dk-btn-open" onClick={() => openWebUi(app.name, webUi, { theme: app.web_ui?.theme })}>
                         <ExternalLink size={13} /> Open
                       </button>
                     )}

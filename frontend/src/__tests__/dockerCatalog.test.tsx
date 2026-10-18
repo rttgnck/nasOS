@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react'
-import { webUiUrl } from '../apps/DockerManager/webUi'
+import { currentThemeColors, openWebUi, webUiUrl } from '../apps/DockerManager/webUi'
 import { useSystemStore } from '../store/systemStore'
 import { useWindowStore } from '../store/windowStore'
 
@@ -58,6 +58,38 @@ describe('webUiUrl', () => {
     expect(webUiUrl('8097/admin', '192.168.1.5')).toBe('http://192.168.1.5:8097/admin')
     expect(webUiUrl('8097', 'nas')).toBe('http://nas:8097/')
     expect(webUiUrl('javascript:alert(1)', 'nas')).toBeNull()
+  })
+})
+
+describe('theme hand-off', () => {
+  beforeEach(() => {
+    const root = document.documentElement.style
+    root.setProperty('--color-bg-window', '#16213e')
+    root.setProperty('--color-accent', '#4fc3f7')
+    root.setProperty('--color-text', 'rgba(255,255,255,0.95)')
+  })
+
+  it('maps nasOS theme variables and picks readable accent text', () => {
+    const t = currentThemeColors()
+    expect(t).toMatchObject({ bg: '#16213e', accent: '#4fc3f7', text: 'rgba(255,255,255,0.95)' })
+    expect(t['accent-text']).toBe('#0b1020') // light accent -> dark text
+  })
+
+  it('adds the theme to the URL only for apps that accept it', () => {
+    const open = vi.spyOn(window, 'open').mockImplementation(() => null)
+    openWebUi('Samedia', '8097/', { theme: true })
+    openWebUi('Other', '9000/')
+    const themed = open.mock.calls[0]![0] as string
+    expect(themed.startsWith(`http://${window.location.hostname}:8097/#theme=`)).toBe(true)
+    expect(JSON.parse(decodeURIComponent(themed.split('#theme=')[1]!)).accent).toBe('#4fc3f7')
+    expect(open.mock.calls[1]![0]).toBe(`http://${window.location.hostname}:9000/`)
+    open.mockRestore()
+  })
+
+  it('passes the theme flag to the kiosk WebView window', () => {
+    ;(window as { nasOS?: unknown }).nasOS = { isElectron: true }
+    openWebUi('Samedia', '8097/', { theme: true })
+    expect(useWindowStore.getState().windows[0]!.appMeta).toMatchObject({ theme: true })
   })
 })
 

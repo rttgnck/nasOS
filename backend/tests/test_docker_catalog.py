@@ -45,6 +45,7 @@ def test_build_run_cmd_samedia():
     assert "nasos.app=samedia" in cmd
     assert "nasos.webui.port=8097" in cmd
     assert "nasos.webui.path=/" in cmd
+    assert "nasos.webui.theme=1" in cmd
 
 
 def test_build_run_cmd_expands_placeholders(monkeypatch):
@@ -115,6 +116,7 @@ def test_mock_install_samedia(monkeypatch):
     container = docker_service.get_containers()[0]
     assert container["name"] == "samedia"
     assert container["web_ui"] == "8097/"
+    assert container["web_ui_theme"] is True
 
 
 def test_install_rejects_unknown_and_invalid():
