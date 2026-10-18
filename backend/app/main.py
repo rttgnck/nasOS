@@ -14,6 +14,12 @@ for _attr in ("max_file_size", "max_part_size"):
     if hasattr(MultiPartParser, _attr):
         setattr(MultiPartParser, _attr, _NO_LIMIT)
 
+from app.core import log_redaction
+
+# Mask ?token= and similar before anything is logged (re-applied in lifespan in case
+# uvicorn's logging config is (re)applied after import).
+log_redaction.install()
+
 from app.api import auth, backup, display, docker, extras, file_ops, files, logs, network, preferences, sata, security, shares, storage, system, system_backup, update, users, wifi
 from app.core.config import settings
 from app.core.database import async_session, init_db
@@ -57,6 +63,7 @@ async def _disk_scanner():
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    log_redaction.install()
     # Ensure data directory exists
     settings.data_dir.mkdir(parents=True, exist_ok=True)
     await init_db()
