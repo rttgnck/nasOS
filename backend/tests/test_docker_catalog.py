@@ -34,9 +34,9 @@ def test_build_run_cmd_samedia():
     expected_in_order = [
         "-p", "8097:8097/tcp",
         "-v", "/opt/nasos/config/samedia:/config",
-        "-v", "/srv/nasos/shares:/media/shares:ro",
-        "-v", "/mnt:/media/disks:ro,rslave",
-        "-e", "SAMEDIA_MEDIA_ROOTS=/media/shares:/media/disks",
+        "-v", "/srv/nasos/shares:/srv/nasos/shares:ro",
+        "-v", "/mnt:/mnt:ro,rslave",
+        "-e", "SAMEDIA_MEDIA_ROOTS=/srv/nasos/shares:/mnt",
     ]
     pos = -1
     for item in expected_in_order:

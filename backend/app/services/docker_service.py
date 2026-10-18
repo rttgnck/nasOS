@@ -183,7 +183,7 @@ APP_CATALOG = [
         "category": "Media",
         "description": "Stream your movies & shows to the Samedia Samsung TV app — direct play, Kodi .nfo support, DTS/TrueHD audio conversion",
         "long_description": (
-            "Samedia scans your shares and attached disks (read-only) and serves them to the "
+            "Samedia scans your shares (/srv/nasos/shares) and attached disks (/mnt), read-only, and serves them to the "
             "Samedia app on Samsung TVs. Video is played directly; only DTS/TrueHD audio is "
             "converted on the fly. Watch history and artwork live in /opt/nasos/config/samedia."
         ),
@@ -192,13 +192,15 @@ APP_CATALOG = [
         "ports": {"8097/tcp": 8097},
         "volumes": [
             "/opt/nasos/config/samedia:/config",
-            "/srv/nasos/shares:/media/shares:ro",
+            # Same paths inside the container as on the NAS, so folders shown in
+            # nasOS (File Manager, Storage) can be typed into Samedia as-is.
+            "/srv/nasos/shares:/srv/nasos/shares:ro",
             # rslave: disks hot-plugged under /mnt after the container starts must
             # propagate into it, otherwise they stay invisible until a restart.
-            "/mnt:/media/disks:ro,rslave",
+            "/mnt:/mnt:ro,rslave",
         ],
         "env": {
-            "SAMEDIA_MEDIA_ROOTS": "/media/shares:/media/disks",
+            "SAMEDIA_MEDIA_ROOTS": "/srv/nasos/shares:/mnt",
             "SAMEDIA_SERVER_NAME": "{hostname}",
             # Shares are owned by the backend's service user (share-helper mkdir-share)
             "PUID": "{uid}",
