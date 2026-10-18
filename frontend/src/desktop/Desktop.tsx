@@ -24,6 +24,7 @@ import { SystemMonitor } from '../apps/SystemMonitor/SystemMonitor'
 import { TextEditor } from '../apps/TextEditor/TextEditor'
 import { MediaViewer } from '../apps/MediaViewer/MediaViewer'
 import { Terminal } from '../apps/Terminal/Terminal'
+import { WebView } from '../apps/WebView/WebView'
 import { PlaceholderApp } from '../apps/PlaceholderApp'
 import { ToastContainer } from './ToastContainer'
 import { ChangePasswordModal } from '../apps/ForceChangePassword/ForceChangePassword'
@@ -135,6 +136,10 @@ export function Desktop() {
         ) : (
           <PlaceholderApp appId={appId} title={title} />
         )
+      }
+      case 'web-view': {
+        const meta = (win as any).appMeta
+        return meta?.url ? <WebView url={meta.url} /> : <PlaceholderApp appId={appId} title={title} />
       }
       default:
         return <PlaceholderApp appId={appId} title={title} />

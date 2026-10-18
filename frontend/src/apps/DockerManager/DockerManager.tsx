@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Box, FileText, Play, RotateCcw, Square } from 'lucide-react'
+import { Box, ExternalLink, FileText, Play, RotateCcw, Square, Trash2 } from 'lucide-react'
 import { api } from '../../hooks/useApi'
 import { useSystemStore } from '../../store/systemStore'
+import { catalogWebUi, openWebUi } from './webUi'
 
 interface Container {
   id: string
@@ -13,6 +14,10 @@ interface Container {
   cpu_percent?: number
   memory_mb?: number
   uptime?: string
+  /** Catalog app id (nasos.app label) */
+  app_id?: string | null
+  /** "<port><path>" of the app's web page; the host is added client-side */
+  web_ui?: string | null
 }
 
 interface CatalogApp {
@@ -23,6 +28,17 @@ interface CatalogApp {
   icon: string
   image: string
   ports: Record<string, number>
+  web_ui?: { port: number; path: string }
+  post_install?: string
+  long_description?: string
+}
+
+interface InstallResult {
+  ok: boolean
+  app: string
+  web_ui?: string | null
+  post_install?: string | null
+  warnings?: string[]
 }
 
 type DockerTab = 'containers' | 'catalog'
@@ -57,6 +73,7 @@ function ContainersView() {
   const [containers, setContainers] = useState<Container[]>([])
   const [loading, setLoading] = useState(true)
   const [logsOpen, setLogsOpen] = useState<string | null>(null)
+  const [confirmRemove, setConfirmRemove] = useState<string | null>(null)
 
   const load = useCallback(async () => {
     try {
@@ -82,8 +99,10 @@ function ContainersView() {
         start: 'started',
         stop: 'stopped',
         restart: 'restarted',
+        remove: 'removed',
       }
-      notify('Container Action', `${name} has been ${labels[action] || action}`, 'success')
+      const kept = action === 'remove' && c?.app_id ? ' — app settings are kept' : ''
+      notify('Container Action', `${name} has been ${labels[action] || action}${kept}`, 'success')
       load()
     } catch {
       notify('Container Error', `Failed to ${action} ${name}`, 'error')
@@ -124,6 +143,28 @@ function ContainersView() {
                   <div className="dk-container-image">{c.image}</div>
                 </div>
                 <div className="dk-container-actions">
+                  {confirmRemove === c.id ? (
+                    <div className="dk-remove-confirm">
+                      <span>Remove{c.app_id ? ' (settings are kept)' : ''}?</span>
+                      <button
+                        className="dk-btn dk-btn-danger"
+                        onClick={() => { setConfirmRemove(null); doAction(c.id, 'remove') }}
+                      >
+                        Remove
+                      </button>
+                      <button className="dk-btn" onClick={() => setConfirmRemove(null)}>Cancel</button>
+                    </div>
+                  ) : (
+                  <>
+                  {c.web_ui && c.state === 'running' && (
+                    <button
+                      className="dk-btn-sm"
+                      onClick={() => openWebUi(c.name, c.web_ui!)}
+                      title="Open web page"
+                    >
+                      <ExternalLink size={14} />
+                    </button>
+                  )}
                   <button
                     className={`dk-btn-sm ${logsOpen === c.id ? 'dk-btn-active' : ''}`}
                     onClick={() => setLogsOpen(logsOpen === c.id ? null : c.id)}
@@ -138,6 +179,15 @@ function ContainersView() {
                     </>
                   ) : (
                     <button className="dk-btn-sm dk-btn-success" onClick={() => doAction(c.id, 'start')}><Play size={14} /></button>
+                  )}
+                  <button
+                    className="dk-btn-sm dk-btn-danger"
+                    onClick={() => setConfirmRemove(c.id)}
+                    title="Remove container"
+                  >
+                    <Trash2 size={14} />
+                  </button>
+                  </>
                   )}
                 </div>
               </div>
@@ -227,25 +277,47 @@ function ContainerLogs({ containerId, containerName }: { containerId: string; co
 
 // ── App Store / Catalog View ─────────────────────────────────────
 
-function CatalogView() {
+export function CatalogView() {
   const [apps, setApps] = useState<CatalogApp[]>([])
+  const [installed, setInstalled] = useState<Set<string>>(new Set())
   const [installing, setInstalling] = useState<string | null>(null)
+  const [justInstalled, setJustInstalled] = useState<string | null>(null)
   const [filter, setFilter] = useState('')
+
+  const loadInstalled = useCallback(async () => {
+    try {
+      const d = await api<{ containers: Container[] }>('/api/docker/containers')
+      setInstalled(new Set(d.containers.map((c) => c.name)))
+    } catch { /* ignore */ }
+  }, [])
 
   useEffect(() => {
     api<{ apps: CatalogApp[] }>('/api/docker/catalog').then((d) => setApps(d.apps)).catch(() => {})
-  }, [])
+    loadInstalled()
+  }, [loadInstalled])
 
   const notify = useSystemStore.getState().addNotification
 
   const handleInstall = async (appId: string) => {
     const app = apps.find((a) => a.id === appId)
+    const name = app?.name || appId
     setInstalling(appId)
     try {
-      await api(`/api/docker/install/${appId}`, { method: 'POST' })
-      notify('App Installed', `${app?.name || appId} has been installed successfully`, 'success')
+      const res = await api<InstallResult>(`/api/docker/install/${appId}`, { method: 'POST' })
+      const webUi = res.web_ui
+      notify(
+        'App Installed',
+        res.post_install ? `${name} is installed. ${res.post_install}` : `${name} has been installed successfully`,
+        'success',
+        webUi ? { label: `Open ${name}`, onClick: () => openWebUi(name, webUi) } : undefined,
+      )
+      if (res.warnings?.length) {
+        notify('App Installed with Warnings', res.warnings.join('; '), 'warning')
+      }
+      setJustInstalled(appId)
+      await loadInstalled()
     } catch {
-      notify('Install Failed', `Failed to install ${app?.name || appId}`, 'error')
+      notify('Install Failed', `Failed to install ${name}`, 'error')
     }
     finally { setInstalling(null) }
   }
@@ -276,23 +348,43 @@ function CatalogView() {
       </div>
 
       <div className="dk-catalog-grid">
-        {filtered.map((app) => (
-          <div key={app.id} className="dk-app-card">
-            <div className="dk-app-icon">{app.icon}</div>
-            <div className="dk-app-info">
-              <div className="dk-app-name">{app.name}</div>
-              <div className="dk-app-category">{app.category}</div>
-              <div className="dk-app-desc">{app.description}</div>
+        {filtered.map((app) => {
+          const isInstalled = installed.has(app.id)
+          const webUi = catalogWebUi(app.web_ui)
+          return (
+            <div key={app.id} className="dk-app-card">
+              <div className="dk-app-icon">{app.icon}</div>
+              <div className="dk-app-info">
+                <div className="dk-app-name">
+                  {app.name}
+                  {isInstalled && <span className="dk-app-installed">Installed</span>}
+                </div>
+                <div className="dk-app-category">{app.category}</div>
+                <div className="dk-app-desc" title={app.long_description}>{app.description}</div>
+                {justInstalled === app.id && app.post_install && (
+                  <div className="dk-app-note">{app.post_install}</div>
+                )}
+              </div>
+              {isInstalled ? (
+                webUi ? (
+                  <button className="dk-btn dk-btn-open" onClick={() => openWebUi(app.name, webUi)}>
+                    <ExternalLink size={13} /> Open
+                  </button>
+                ) : (
+                  <button className="dk-btn dk-btn-install" disabled>Installed</button>
+                )
+              ) : (
+                <button
+                  className="dk-btn dk-btn-install"
+                  onClick={() => handleInstall(app.id)}
+                  disabled={installing === app.id}
+                >
+                  {installing === app.id ? 'Installing...' : 'Install'}
+                </button>
+              )}
             </div>
-            <button
-              className="dk-btn dk-btn-install"
-              onClick={() => handleInstall(app.id)}
-              disabled={installing === app.id}
-            >
-              {installing === app.id ? 'Installing...' : 'Install'}
-            </button>
-          </div>
-        ))}
+          )
+        })}
       </div>
     </div>
   )

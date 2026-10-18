@@ -180,9 +180,60 @@ case "$CMD" in
     done
     ;;
 
+  ufw-allow)
+    # Open a port for an App Store app. Usage: share-helper.sh ufw-allow <port>/<tcp|udp>
+    PORT_SPEC="${1:?Usage: share-helper.sh ufw-allow <port>/<tcp|udp>}"
+    if ! [[ "$PORT_SPEC" =~ ^[0-9]{1,5}/(tcp|udp)$ ]] || (( 10#${PORT_SPEC%/*} < 1 || 10#${PORT_SPEC%/*} > 65535 )); then
+      echo "Invalid port spec: $PORT_SPEC" >&2
+      exit 1
+    fi
+    command -v ufw >/dev/null 2>&1 || { echo "ufw not installed" >&2; exit 1; }
+    ufw allow "$PORT_SPEC" >/dev/null
+    ;;
+
+  write-app-mdns)
+    # Advertise an App Store app via Avahi while it is installed.
+    # Usage: share-helper.sh write-app-mdns <app_id> <_type._tcp> <port> <name> [txt...]
+    APP_ID="${1:?Usage: share-helper.sh write-app-mdns <app_id> <type> <port> <name> [txt...]}"
+    SVC_TYPE="${2:?service type required}"
+    SVC_PORT="${3:?port required}"
+    SVC_NAME="${4:?name required}"
+    shift 4
+    [[ "$APP_ID" =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$ ]] || { echo "Invalid app id" >&2; exit 1; }
+    [[ "$SVC_TYPE" =~ ^_[a-z0-9-]{1,32}\._(tcp|udp)$ ]] || { echo "Invalid service type" >&2; exit 1; }
+    [[ "$SVC_PORT" =~ ^[0-9]{1,5}$ ]] || { echo "Invalid port" >&2; exit 1; }
+    [[ "$SVC_NAME" =~ ^[A-Za-z0-9\ %._-]{1,63}$ ]] || { echo "Invalid service name" >&2; exit 1; }
+    TXT_XML=""
+    for _txt in "$@"; do
+      [[ "$_txt" =~ ^[A-Za-z0-9_./=-]{1,255}$ ]] || { echo "Invalid txt record" >&2; exit 1; }
+      TXT_XML+="    <txt-record>${_txt}</txt-record>"$'\n'
+    done
+    mkdir -p /etc/avahi/services
+    SVC_FILE="/etc/avahi/services/nasos-app-${APP_ID}.service"
+    cat > "${SVC_FILE}.tmp" <<SVCXML
+<?xml version="1.0" standalone='no'?>
+<!DOCTYPE service-group SYSTEM "avahi-service.dtd">
+<service-group>
+  <name replace-wildcards="yes">${SVC_NAME}</name>
+  <service>
+    <type>${SVC_TYPE}</type>
+    <port>${SVC_PORT}</port>
+${TXT_XML}  </service>
+</service-group>
+SVCXML
+    chmod 644 "${SVC_FILE}.tmp"
+    mv "${SVC_FILE}.tmp" "$SVC_FILE"
+    ;;
+
+  remove-app-mdns)
+    APP_ID="${1:?Usage: share-helper.sh remove-app-mdns <app_id>}"
+    [[ "$APP_ID" =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$ ]] || { echo "Invalid app id" >&2; exit 1; }
+    rm -f "/etc/avahi/services/nasos-app-${APP_ID}.service"
+    ;;
+
   *)
     echo "Unknown command: $CMD" >&2
-    echo "Usage: share-helper.sh {write-smb|reload-smb|write-exports|reload-nfs|add-smb-user|del-smb-user|set-password|create-user|delete-user|mkdir-share|add-user-groups}" >&2
+    echo "Usage: share-helper.sh {write-smb|reload-smb|write-exports|reload-nfs|add-smb-user|del-smb-user|set-password|create-user|delete-user|mkdir-share|add-user-groups|ufw-allow|write-app-mdns|remove-app-mdns}" >&2
     exit 1
     ;;
 esac

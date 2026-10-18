@@ -5100,6 +5100,28 @@
 
 .dk-btn-install:hover { background: rgba(100, 120, 255, 0.25); }
 .dk-btn-install:disabled { opacity: 0.5; cursor: wait; }
+.dk-btn-open {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: rgba(102, 187, 106, 0.12);
+  border-color: rgba(102, 187, 106, 0.3);
+  color: #81c784;
+}
+.dk-btn-open:hover { background: rgba(102, 187, 106, 0.22); }
+.dk-app-installed { font-size: 10px; color: #66bb6a; text-transform: uppercase; letter-spacing: 0.5px; margin-left: 6px; }
+.dk-app-note { font-size: 11px; color: #a5b4fc; line-height: 1.4; margin-bottom: 10px; padding: 6px 8px; border-radius: 6px; background: rgba(100, 120, 255, 0.08); }
+.dk-btn-danger { color: #ef5350; border-color: rgba(239, 83, 80, 0.3); }
+.dk-btn-danger:hover { background: rgba(239, 83, 80, 0.1); }
+.dk-remove-confirm { display: flex; align-items: center; gap: 6px; font-size: 11px; color: #8892b0; }
+.dk-remove-confirm .dk-btn { padding: 3px 10px; font-size: 11px; }
+
+/* Embedded app web page (WebView window) */
+.wv-root { display: flex; flex-direction: column; height: 100%; background: #0f1220; }
+.wv-toolbar { display: flex; align-items: center; gap: 6px; padding: 6px 8px; border-bottom: 1px solid rgba(255, 255, 255, 0.06); }
+.wv-url { flex: 1; font-size: 12px; color: #8892b0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: monospace; }
+.wv-frame { flex: 1; width: 100%; border: 0; background: #fff; }
 
 .dk-btn-active { background: rgba(79, 195, 247, 0.2) !important; border-color: rgba(79, 195, 247, 0.4) !important; }
 
@@ -6240,6 +6262,18 @@
 .toast-content { flex: 1; min-width: 0; }
 .toast-title { font-size: 13px; font-weight: 600; color: #ccd6f6; }
 .toast-message { font-size: 12px; color: #8892b0; margin-top: 2px; line-height: 1.4; }
+
+.toast-action {
+  margin-top: 8px;
+  padding: 4px 12px;
+  border: 1px solid rgba(100, 120, 255, 0.3);
+  border-radius: 6px;
+  background: rgba(100, 120, 255, 0.15);
+  color: #8892ff;
+  font-size: 12px;
+  cursor: pointer;
+}
+.toast-action:hover { background: rgba(100, 120, 255, 0.25); }
 
 .toast-close {
   background: none;

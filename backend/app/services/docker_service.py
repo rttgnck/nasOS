@@ -4,9 +4,16 @@ On Linux: uses docker SDK or subprocess calls.
 On macOS (dev): returns mock data.
 """
 
+import json
+import logging
+import os
 import platform
+import re
+import socket
+import subprocess
 
 _is_linux = platform.system() == "Linux"
+_log = logging.getLogger(__name__)
 
 # ── Mock data for dev ──────────────────────────────────────────────
 
@@ -170,7 +177,76 @@ APP_CATALOG = [
         "ports": {"80/tcp": 8888},
         "volumes": ["/opt/nasos/config/vaultwarden:/data"],
     },
+    {
+        "id": "samedia",
+        "name": "Samedia Media Server",
+        "category": "Media",
+        "description": "Stream your movies & shows to the Samedia Samsung TV app — direct play, Kodi .nfo support, DTS/TrueHD audio conversion",
+        "long_description": (
+            "Samedia scans your shares and attached disks (read-only) and serves them to the "
+            "Samedia app on Samsung TVs. Video is played directly; only DTS/TrueHD audio is "
+            "converted on the fly. Watch history and artwork live in /opt/nasos/config/samedia."
+        ),
+        "icon": "🍿",
+        "image": "ghcr.io/rttgnck/samedia-server:latest",
+        "ports": {"8097/tcp": 8097},
+        "volumes": [
+            "/opt/nasos/config/samedia:/config",
+            "/srv/nasos/shares:/media/shares:ro",
+            # rslave: disks hot-plugged under /mnt after the container starts must
+            # propagate into it, otherwise they stay invisible until a restart.
+            "/mnt:/media/disks:ro,rslave",
+        ],
+        "env": {
+            "SAMEDIA_MEDIA_ROOTS": "/media/shares:/media/disks",
+            "SAMEDIA_SERVER_NAME": "{hostname}",
+            # Shares are owned by the backend's service user (share-helper mkdir-share)
+            "PUID": "{uid}",
+            "PGID": "{gid}",
+        },
+        "web_ui": {"port": 8097, "path": "/"},
+        "firewall_ports": ["8097/tcp"],
+        "mdns": {"type": "_samedia._tcp", "name": "Samedia on %h", "txt": ["path=/api/v1/info"]},
+        "post_install": "Open the Samedia admin page to choose media folders, then install the Samedia app on your Samsung TV.",
+    },
 ]
+
+# Optional catalog keys (all entries keep working without them):
+#   env              dict[str, str]  -> -e KEY=VALUE; values may use {hostname}, {uid}, {gid}
+#   web_ui           {"port", "path"} -> "Open" button + nasos.webui.* container labels
+#   firewall_ports   ["8097/tcp"]    -> ufw allow on install (failure is a warning only)
+#   mdns             {"type", "name", "txt"} -> /etc/avahi/services file while installed
+#   post_install     str             -> message shown after a successful install
+#   long_description str             -> longer store text
+
+
+def _parse_ports(raw: str) -> dict[str, int]:
+    """Parse `docker ps` port display ("0.0.0.0:8097->8097/tcp, ...") into {"8097/tcp": 8097}."""
+    out = {}
+    for part in filter(None, (p.strip() for p in raw.split(","))):
+        if "->" in part:
+            host, cont = part.split("->")
+            host_port = host.rsplit(":", 1)[-1]
+            if host_port.isdigit():
+                out[cont] = int(host_port)
+    return out
+
+
+def _parse_labels(raw: str) -> dict[str, str]:
+    """Parse `docker ps` label display ("a=b,c=d") into a dict."""
+    out = {}
+    for part in filter(None, (p.strip() for p in raw.split(","))):
+        key, _, value = part.partition("=")
+        out[key] = value
+    return out
+
+
+def _container_web_ui(labels: dict[str, str]) -> str | None:
+    """Port + path of the app's web page ("8097/"); the frontend adds the host."""
+    port = labels.get("nasos.webui.port", "")
+    if not port.isdigit():
+        return None
+    return f"{port}{labels.get('nasos.webui.path') or '/'}"
 
 
 def get_containers() -> list[dict]:
@@ -178,22 +254,56 @@ def get_containers() -> list[dict]:
         return _MOCK_CONTAINERS
 
     try:
-        import subprocess, json
-        out = subprocess.check_output([
-            "docker", "ps", "-a", "--format",
-            '{"id":"{{.ID}}","name":"{{.Names}}","image":"{{.Image}}","status":"{{.Status}}","state":"{{.State}}","ports":"{{.Ports}}"}'
-        ], text=True)
+        out = subprocess.check_output(["docker", "ps", "-a", "--format", "{{json .}}"], text=True)
         containers = []
         for line in out.strip().splitlines():
-            c = json.loads(line)
-            containers.append(c)
+            raw = json.loads(line)
+            labels = _parse_labels(raw.get("Labels", ""))
+            containers.append({
+                "id": raw.get("ID", ""),
+                "name": raw.get("Names", ""),
+                "image": raw.get("Image", ""),
+                "status": raw.get("Status", ""),
+                "state": raw.get("State", ""),
+                "ports": _parse_ports(raw.get("Ports", "")),
+                "app_id": labels.get("nasos.app"),
+                "web_ui": _container_web_ui(labels),
+            })
         return containers
-    except (subprocess.CalledProcessError, FileNotFoundError):
+    except (subprocess.CalledProcessError, FileNotFoundError, json.JSONDecodeError):
         return []
+
+
+_VALID_CONTAINER_REF = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$")
+
+
+def _container_app_id(container_id: str) -> str | None:
+    """Catalog app id a container was installed as (its nasos.app label)."""
+    try:
+        out = subprocess.check_output(
+            ["docker", "inspect", "--format", '{{index .Config.Labels "nasos.app"}}', container_id],
+            text=True, stderr=subprocess.DEVNULL, timeout=10,
+        ).strip()
+    except (subprocess.CalledProcessError, FileNotFoundError, subprocess.TimeoutExpired):
+        return None
+    return out if out and out != "<no value>" else None
+
+
+def _on_app_removed(app_id: str | None) -> None:
+    """Clean up host-side integration for a removed catalog app.
+
+    Config folders (/opt/nasos/config/<app>) and ufw rules are deliberately kept.
+    """
+    app = next((a for a in APP_CATALOG if a["id"] == app_id), None)
+    if app and app.get("mdns"):
+        _remove_mdns(app["id"])
 
 
 def container_action(container_id: str, action: str) -> dict:
     """Start, stop, restart, or remove a container."""
+    if not _VALID_CONTAINER_REF.match(container_id):
+        return {"ok": False, "error": "Invalid container ID"}
+
     if not _is_linux:
         # Mock: toggle state
         for c in _MOCK_CONTAINERS:
@@ -207,12 +317,19 @@ def container_action(container_id: str, action: str) -> dict:
                 elif action == "restart":
                     c["state"] = "running"
                     c["status"] = "running"
+                elif action == "remove":
+                    _MOCK_CONTAINERS.remove(c)
                 return {"ok": True, "action": action, "container": container_id}
         return {"ok": False, "error": "Container not found"}
 
     try:
-        import subprocess
-        subprocess.check_call(["docker", action, container_id])
+        if action == "remove":
+            app_id = _container_app_id(container_id)
+            # `docker rm -f` works on every Docker version and also removes running containers
+            subprocess.check_call(["docker", "rm", "-f", container_id])
+            _on_app_removed(app_id)
+        else:
+            subprocess.check_call(["docker", action, container_id])
         return {"ok": True, "action": action, "container": container_id}
     except subprocess.CalledProcessError as e:
         return {"ok": False, "error": str(e)}
@@ -292,9 +409,87 @@ def get_app_catalog() -> list[dict]:
     return APP_CATALOG
 
 
-import re
-
 _VALID_APP_ID = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$")
+_VALID_FIREWALL_PORT = re.compile(r"^\d{1,5}/(tcp|udp)$")
+
+
+def _env_placeholders() -> dict[str, str]:
+    uid = os.getuid() if hasattr(os, "getuid") else 1000
+    gid = os.getgid() if hasattr(os, "getgid") else 1000
+    # Never hand root to a container just because the backend runs as root
+    return {
+        "hostname": socket.gethostname().split(".")[0] or "nasOS",
+        "uid": str(uid or 1000),
+        "gid": str(gid or 1000),
+    }
+
+
+def build_run_cmd(app: dict) -> list[str]:
+    """Build the `docker run` argv for a catalog app (pure apart from env placeholders)."""
+    cmd = ["docker", "run", "-d", "--name", app["id"], "--restart", "unless-stopped",
+           "--label", f"nasos.app={app['id']}"]
+    if app.get("web_ui"):
+        cmd += ["--label", f"nasos.webui.port={app['web_ui']['port']}",
+                "--label", f"nasos.webui.path={app['web_ui'].get('path', '/')}"]
+    for container_port, host_port in app["ports"].items():
+        proto = container_port.split("/")[1] if "/" in container_port else "tcp"
+        cmd += ["-p", f"{host_port}:{container_port.split('/')[0]}/{proto}"]
+    for vol in app.get("volumes", []):
+        cmd += ["-v", vol]
+    env = app.get("env", {})
+    placeholders = _env_placeholders() if env else {}
+    for key, value in env.items():
+        for name, sub in placeholders.items():
+            value = value.replace("{" + name + "}", sub)
+        cmd += ["-e", f"{key}={value}"]
+    cmd.append(app["image"])
+    return cmd
+
+
+def _web_ui_url(app: dict) -> str | None:
+    """Port + path of the app's web page; the frontend adds the host it was reached by."""
+    web_ui = app.get("web_ui")
+    if not web_ui:
+        return None
+    return f"{web_ui['port']}{web_ui.get('path', '/')}"
+
+
+def _valid_firewall_port(port: str) -> bool:
+    if not _VALID_FIREWALL_PORT.match(port):
+        return False
+    return 1 <= int(port.split("/")[0]) <= 65535
+
+
+def _helper(*args: str) -> bool:
+    from app.services.share_service import _sudo_helper
+    return _sudo_helper(*args)
+
+
+def _open_firewall(ports: list[str]) -> list[str]:
+    """Allow ports in ufw. Returns warnings; never raises (install must not fail on this)."""
+    warnings = []
+    for port in ports:
+        if not _valid_firewall_port(port):
+            _log.warning("Refusing invalid firewall port %r", port)
+            warnings.append(f"Invalid firewall port {port!r} skipped")
+            continue
+        if not _helper("ufw-allow", port):
+            warnings.append(f"Could not open {port} in the firewall")
+    return warnings
+
+
+def _write_mdns(app: dict) -> list[str]:
+    mdns, web_ui = app.get("mdns"), app.get("web_ui")
+    if not mdns or not web_ui:
+        return []
+    ok = _helper("write-app-mdns", app["id"], mdns["type"], str(web_ui["port"]),
+                 mdns.get("name", app["name"]), *mdns.get("txt", []))
+    return [] if ok else ["Could not advertise the app via mDNS"]
+
+
+def _remove_mdns(app_id: str) -> None:
+    if _is_linux:
+        _helper("remove-app-mdns", app_id)
 
 
 def install_app(app_id: str) -> dict:
@@ -307,8 +502,15 @@ def install_app(app_id: str) -> dict:
     if not app:
         return {"ok": False, "error": "App not found in catalog"}
 
+    result = {"ok": True, "app": app_id, "web_ui": _web_ui_url(app),
+              "post_install": app.get("post_install")}
+
     if not _is_linux:
         # Mock install
+        labels = {"nasos.app": app_id}
+        if app.get("web_ui"):
+            labels["nasos.webui.port"] = str(app["web_ui"]["port"])
+            labels["nasos.webui.path"] = app["web_ui"].get("path", "/")
         _MOCK_CONTAINERS.append({
             "id": f"new_{app_id[:8]}",
             "name": app_id,
@@ -316,24 +518,22 @@ def install_app(app_id: str) -> dict:
             "status": "running",
             "state": "running",
             "ports": app["ports"],
+            "labels": labels,
+            "app_id": app_id,
+            "web_ui": _container_web_ui(labels),
             "cpu_percent": 0,
             "memory_mb": 0,
             "uptime": "just now",
         })
-        return {"ok": True, "app": app_id}
+        return result
 
     try:
-        import subprocess
-        # Pull image
         subprocess.check_call(["docker", "pull", app["image"]])
-        # Build run command
-        cmd = ["docker", "run", "-d", "--name", app_id, "--restart", "unless-stopped"]
-        for container_port, host_port in app["ports"].items():
-            cmd.extend(["-p", f"{host_port}:{container_port.split('/')[0]}"])
-        for vol in app.get("volumes", []):
-            cmd.extend(["-v", vol])
-        cmd.append(app["image"])
-        subprocess.check_call(cmd)
-        return {"ok": True, "app": app_id}
-    except subprocess.CalledProcessError as e:
+        subprocess.check_call(build_run_cmd(app))
+    except (subprocess.CalledProcessError, FileNotFoundError) as e:
         return {"ok": False, "error": str(e)}
+
+    warnings = _open_firewall(app.get("firewall_ports", [])) + _write_mdns(app)
+    if warnings:
+        result["warnings"] = warnings
+    return result

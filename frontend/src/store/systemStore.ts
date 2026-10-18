@@ -17,6 +17,13 @@ interface Notification {
   type: 'info' | 'warning' | 'error' | 'success'
   timestamp: number
   read: boolean
+  /** Optional button shown on the toast (e.g. "Open" after an app install) */
+  action?: NotificationAction
+}
+
+export interface NotificationAction {
+  label: string
+  onClick: () => void
 }
 
 interface MetricsHistory {
@@ -38,7 +45,7 @@ interface SystemStore {
 
   updateMetrics: (metrics: SystemMetrics) => void
   setConnected: (connected: boolean) => void
-  addNotification: (title: string, message: string, type: Notification['type']) => void
+  addNotification: (title: string, message: string, type: Notification['type'], action?: NotificationAction) => void
   markRead: (id: string) => void
   clearNotifications: () => void
   setWallpaper: (url: string | null) => void
@@ -87,11 +94,11 @@ export const useSystemStore = create<SystemStore>((set) => ({
 
   setConnected: (connected) => set({ isConnected: connected }),
 
-  addNotification: (title, message, type) => {
+  addNotification: (title, message, type, action) => {
     const id = `notif-${++notifCounter}`
     set((state) => ({
       notifications: [
-        { id, title, message, type, timestamp: Date.now(), read: false },
+        { id, title, message, type, timestamp: Date.now(), read: false, action },
         ...state.notifications,
       ].slice(0, 50), // Keep last 50
     }))

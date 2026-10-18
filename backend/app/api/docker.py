@@ -1,3 +1,5 @@
+import asyncio
+
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
@@ -27,7 +29,7 @@ async def perform_action(container_id: str, body: ContainerAction):
     """Start, stop, restart, or remove a container."""
     if body.action not in ("start", "stop", "restart", "remove"):
         raise HTTPException(status_code=400, detail="Invalid action")
-    result = container_action(container_id, body.action)
+    result = await asyncio.to_thread(container_action, container_id, body.action)
     if not result.get("ok"):
         raise HTTPException(status_code=500, detail=result.get("error"))
     return result
@@ -49,7 +51,8 @@ async def app_catalog():
 @router.post("/install/{app_id}")
 async def install(app_id: str):
     """Install an app from the catalog."""
-    result = install_app(app_id)
+    # docker pull can take minutes on a Pi — keep it off the event loop
+    result = await asyncio.to_thread(install_app, app_id)
     if not result.get("ok"):
         raise HTTPException(status_code=500, detail=result.get("error"))
     return result
