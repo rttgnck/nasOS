@@ -4029,6 +4029,8 @@
 }
 
 .shr-card {
+  /* Don't let the scrolling list squash cards (that clipped their bottom rows) */
+  flex-shrink: 0;
   background: rgba(255, 255, 255, 0.03);
   border: 1px solid rgba(255, 255, 255, 0.06);
   border-radius: 8px;
@@ -4046,15 +4048,19 @@
 
 .shr-card-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
+  gap: 6px;
   padding: 12px 14px;
 }
 
 .shr-card-title {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+  min-width: 0;
 }
 
 .shr-card-icon {
@@ -4149,8 +4155,9 @@
 
 /* Connection guide banner */
 .shr-connect-guide {
-  margin-bottom: 10px;
-  padding: 10px 14px;
+  flex-shrink: 0;
+  margin: 10px 16px 0;
+  padding: 8px 12px;
   background: rgba(79, 195, 247, 0.06);
   border: 1px solid rgba(79, 195, 247, 0.18);
   border-radius: 8px;
@@ -4158,11 +4165,21 @@
 }
 
 .shr-connect-guide-title {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  text-align: left;
   font-weight: 600;
   color: #4fc3f7;
   margin-bottom: 6px;
   font-size: 12px;
 }
+.shr-connect-guide-collapsed .shr-connect-guide-title { margin-bottom: 0; }
 
 .shr-connect-guide-rows {
   display: flex;
@@ -4203,6 +4220,7 @@
   font-family: 'SF Mono', 'Fira Code', monospace;
   color: #4fc3f7;
   flex: 1;
+  min-width: 0;
   user-select: all;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -4242,8 +4260,9 @@
 }
 
 .shr-wizard {
-  width: 460px;
-  max-height: 90%;
+  width: min(520px, calc(100% - 24px));
+  max-height: calc(100% - 24px);
+  min-height: min(420px, calc(100% - 24px));
   background: color-mix(in srgb, var(--color-bg-window) calc(var(--glass-modal-alpha) * 100%), transparent);
   backdrop-filter: blur(var(--glass-blur-modal)) saturate(180%);
   -webkit-backdrop-filter: blur(var(--glass-blur-modal)) saturate(180%);
@@ -4276,6 +4295,8 @@
 }
 
 .shr-wizard-body {
+  flex: 1;
+  min-height: 0;
   padding: 16px 20px;
   overflow-y: auto;
   display: flex;
@@ -4397,11 +4418,52 @@
 
 .shr-wizard-footer {
   display: flex;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  align-items: center;
   justify-content: flex-end;
   gap: 8px;
   padding: 14px 20px;
   border-top: 1px solid rgba(255, 255, 255, 0.06);
 }
+.shr-wizard-confirm span { flex: 1; min-width: 160px; font-size: 12px; color: #ffb74d; overflow-wrap: anywhere; }
+
+/* Share folder: path row, live hint, card status */
+.shr-path-row { display: flex; gap: 6px; }
+.shr-path-row input { flex: 1; min-width: 0; }
+.shr-path-row .shr-btn { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; }
+.shr-path-hint { display: flex; align-items: flex-start; gap: 5px; font-size: 11px; line-height: 1.4; color: #8892b0; }
+.shr-path-hint svg { flex-shrink: 0; margin-top: 2px; }
+.shr-path-hint-ok { color: #81c784; }
+.shr-path-hint-warn { color: #ffb74d; }
+.shr-path-hint-error { color: #ff6b6b; }
+.shr-card-path { word-break: break-all; }
+.shr-card-status { display: flex; flex-wrap: wrap; gap: 6px 10px; margin-bottom: 6px; font-size: 11px; }
+.shr-card-location { display: inline-flex; align-items: center; gap: 4px; color: #8892b0; }
+.shr-card-problem { display: inline-flex; align-items: flex-start; gap: 4px; color: #ffb74d; line-height: 1.4; }
+.shr-card-problem svg { flex-shrink: 0; margin-top: 2px; }
+.shr-card-problem-error { color: #ff6b6b; }
+
+/* Folder picker (inside the share wizard) */
+.shr-picker { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.shr-picker-bar { display: flex; align-items: center; gap: 8px; padding: 10px 20px; border-bottom: 1px solid rgba(255, 255, 255, 0.06); }
+.shr-picker-up { padding: 4px 6px; display: inline-flex; }
+.shr-picker-up:disabled { opacity: 0.4; cursor: default; }
+.shr-picker-path { flex: 1; min-width: 0; font-family: 'SF Mono', 'Fira Code', monospace; font-size: 12px; color: #ccd6f6; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
+.shr-picker-title { flex: 1; font-size: 13px; color: #8892b0; }
+.shr-picker-error { padding: 6px 20px; font-size: 12px; color: #ff6b6b; background: rgba(255, 82, 82, 0.08); }
+.shr-picker-list { flex: 1; min-height: 120px; overflow-y: auto; padding: 6px 12px; }
+.shr-picker-row { display: flex; align-items: center; gap: 10px; width: 100%; padding: 9px 8px; border: 0; border-radius: 6px; background: none; color: #ccd6f6; font-size: 13px; text-align: left; cursor: pointer; }
+.shr-picker-row:hover { background: rgba(255, 255, 255, 0.05); }
+.shr-picker-row svg { flex-shrink: 0; color: #8892b0; }
+.shr-picker-name { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.shr-picker-sub { font-size: 11px; color: #5a6785; font-family: 'SF Mono', 'Fira Code', monospace; }
+.shr-picker-count { font-size: 11px; color: #5a6785; flex-shrink: 0; }
+.shr-picker-count-empty { color: #ffb74d; }
+.shr-picker-empty { padding: 16px 8px; font-size: 12px; color: #8892b0; }
+.shr-picker-footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 20px; border-top: 1px solid rgba(255, 255, 255, 0.06); }
+.shr-picker-info { flex: 1; min-width: 120px; font-size: 11px; color: #8892b0; }
+.shr-btn-primary:disabled { opacity: 0.45; cursor: default; }
 
 /* ===== Settings / Control Panel ===== */
 .set-root {

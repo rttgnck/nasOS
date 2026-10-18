@@ -1,7 +1,15 @@
 """Shared test fixtures for nasOS backend tests."""
 
 import asyncio
+import os
+import tempfile
 from pathlib import Path
+
+# Point the app at a throwaway data dir BEFORE importing it: the DB engine is created at
+# import time, and the tests drop all tables, which used to wipe the dev database.
+_TEST_DATA = Path(tempfile.mkdtemp(prefix="nasos-test-"))
+os.environ["NASOS_DATA_DIR"] = str(_TEST_DATA)
+os.environ["NASOS_DB_PATH"] = str(_TEST_DATA / "test.db")
 
 import pytest
 import pytest_asyncio
