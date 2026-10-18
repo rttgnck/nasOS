@@ -199,3 +199,106 @@ def test_docker_error_carries_stderr(monkeypatch):
     monkeypatch.setattr(docker_service.subprocess, "run", lambda *a, **k: Proc())
     with pytest.raises(RuntimeError, match=r'^Conflict\. The container name "/samedia" is already in use\.$'):
         docker_service._docker(["docker", "run", "x"])
+
+
+# ── App updates ──────────────────────────────────────────────────────
+
+def test_config_fingerprint_label_tracks_catalog_changes():
+    app = dict(_app("samedia"))
+    cmd = build_run_cmd(app)
+    assert f"nasos.config={docker_service.config_fingerprint(app)}" in cmd
+    assert cmd[-1] == app["image"]
+    changed = {**app, "volumes": app["volumes"] + ["/extra:/extra:ro"]}
+    assert docker_service.config_fingerprint(changed) != docker_service.config_fingerprint(app)
+
+
+@pytest.fixture
+def linux_docker(monkeypatch, tmp_path):
+    """Fake Linux docker: samedia installed, running image 'sha:old' with an old config label."""
+    from app.core.config import settings
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    monkeypatch.setattr(docker_service, "_is_linux", True)
+    state = {"label": "oldconfig", "running": "sha:old", "latest": "sha:new", "pull_fails": False, "run_fails": False}
+    calls = []
+    monkeypatch.setattr(docker_service, "get_containers", lambda: [{"name": "samedia", "id": "abc"}])
+    monkeypatch.setattr(docker_service, "_inspect", lambda c: (state["running"], state["label"]))
+    monkeypatch.setattr(docker_service, "_image_id", lambda image: state["latest"])
+    monkeypatch.setattr(docker_service, "_helper", lambda *a: True)
+
+    def fake_docker(cmd):
+        calls.append(cmd[:3])
+        if cmd[:2] == ["docker", "pull"] and state["pull_fails"]:
+            raise RuntimeError("pull access denied")
+        if cmd[:2] == ["docker", "run"] and state["run_fails"]:
+            raise RuntimeError("port is already allocated")
+
+    class Done:
+        returncode = 0
+    monkeypatch.setattr(docker_service, "_docker", fake_docker)
+    monkeypatch.setattr(docker_service.subprocess, "run", lambda cmd, **k: calls.append(cmd[:3]) or Done())
+    monkeypatch.setattr(docker_service, "_image_present", lambda image: True)
+    return state, calls
+
+
+def test_check_detects_new_image_and_changed_settings(linux_docker):
+    state, _ = linux_docker
+    entry = docker_service.check_app_updates()["apps"]["samedia"]
+    assert entry["image_update"] and entry["config_update"] and entry["update_available"]
+    assert docker_service.get_app_updates()["apps"]["samedia"]["update_available"]  # cached
+
+    state.update(running="sha:new", label=docker_service.config_fingerprint(_app("samedia")))
+    entry = docker_service.check_app_updates()["apps"]["samedia"]
+    assert not entry["update_available"]
+
+
+def test_check_reports_pull_failure_but_still_checks_settings(linux_docker):
+    state, _ = linux_docker
+    state.update(pull_fails=True, latest="sha:old")
+    entry = docker_service.check_app_updates()["apps"]["samedia"]
+    assert "pull access denied" in entry["error"]
+    assert entry["config_update"] and not entry["image_update"]
+
+
+def test_update_replaces_container_and_keeps_previous_until_running(linux_docker):
+    _, calls = linux_docker
+    docker_service.check_app_updates()
+    calls.clear()
+    result = docker_service.update_app("samedia")
+    assert result["ok"]
+    seq = [c for c in calls if c[1] in ("stop", "rename", "run", "rm")]
+    assert seq[:4] == [
+        ["docker", "rm", "-f"],                      # leftover from an earlier failed update
+        ["docker", "stop", "samedia"],
+        ["docker", "rename", "samedia"],
+        ["docker", "run", "-d"],
+    ]
+    assert ["docker", "rm", "-f"] in seq[4:]          # previous container removed after success
+    assert not docker_service.get_app_updates()["apps"]["samedia"]["update_available"]
+
+
+def test_failed_update_restores_previous_version(linux_docker):
+    state, calls = linux_docker
+    state["run_fails"] = True
+    result = docker_service.update_app("samedia")
+    assert not result["ok"]
+    assert "previous version restored" in result["error"]
+    tail = calls[-3:]
+    assert tail == [["docker", "rm", "-f"], ["docker", "rename", "samedia-nasos-previous"], ["docker", "start", "samedia"]]
+
+
+def test_update_rejects_unknown_and_uninstalled(monkeypatch):
+    assert not docker_service.update_app("../x")["ok"]
+    assert not docker_service.update_app("not-in-catalog")["ok"]
+    monkeypatch.setattr(docker_service, "_is_linux", False)
+    monkeypatch.setattr(docker_service, "_MOCK_CONTAINERS", [])
+    assert "not installed" in docker_service.update_app("samedia")["error"]
+
+
+def test_dev_mode_settings_update_flow(monkeypatch, tmp_path):
+    from app.core.config import settings
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    monkeypatch.setattr(docker_service, "_is_linux", False)
+    monkeypatch.setattr(docker_service, "_MOCK_CONTAINERS", [{"id": "x", "name": "samedia", "labels": {}}])
+    assert docker_service.check_app_updates()["apps"]["samedia"]["config_update"]
+    assert docker_service.update_app("samedia")["ok"]
+    assert not docker_service.check_app_updates()["apps"]["samedia"]["update_available"]

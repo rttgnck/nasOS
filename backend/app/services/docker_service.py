@@ -4,6 +4,7 @@ On Linux: uses docker SDK or subprocess calls.
 On macOS (dev): returns mock data.
 """
 
+import hashlib
 import json
 import logging
 import os
@@ -449,8 +450,20 @@ def build_run_cmd(app: dict) -> list[str]:
         for name, sub in placeholders.items():
             value = value.replace("{" + name + "}", sub)
         cmd += ["-e", f"{key}={value}"]
+    # Fingerprint of everything above, so a changed catalog entry shows up as an update
+    cmd += ["--label", f"nasos.config={_fingerprint(cmd)}"]
     cmd.append(app["image"])
     return cmd
+
+
+def _fingerprint(cmd: list[str]) -> str:
+    return hashlib.sha256("\0".join(cmd).encode()).hexdigest()[:12]
+
+
+def config_fingerprint(app: dict) -> str:
+    """The nasos.config label a container created from this catalog entry would carry."""
+    cmd = build_run_cmd(app)
+    return cmd[cmd.index("--label", len(cmd) - 3) + 1].split("=", 1)[1]
 
 
 def _web_ui_url(app: dict) -> str | None:
@@ -541,7 +554,7 @@ def install_app(app_id: str) -> dict:
 
     if not _is_linux:
         # Mock install
-        labels = {"nasos.app": app_id}
+        labels = {"nasos.app": app_id, "nasos.config": config_fingerprint(app)}
         if app.get("web_ui"):
             labels["nasos.webui.port"] = str(app["web_ui"]["port"])
             labels["nasos.webui.path"] = app["web_ui"].get("path", "/")
@@ -570,7 +583,169 @@ def install_app(app_id: str) -> dict:
     except (RuntimeError, FileNotFoundError) as e:
         return {"ok": False, "error": str(e)}
 
+    _mark_current(app_id)
     warnings = _open_firewall(app.get("firewall_ports", [])) + _write_mdns(app)
     if warnings:
         result["warnings"] = warnings
     return result
+
+
+# ── App updates ─────────────────────────────────────────────────────
+#
+# An installed catalog app needs an update when either
+#   - its image tag now points at a newer image than the container runs, or
+#   - its catalog entry changed (ports, folders, env...): the container's nasos.config
+#     label no longer matches config_fingerprint(app).
+# Checks pull the image (cheap when nothing changed) so "Update" is quick afterwards.
+# Results are cached in <data_dir>/app-updates.json for the UI and notifications.
+
+def _updates_file():
+    from app.core.config import settings
+    return settings.data_dir / "app-updates.json"
+
+
+def _load_updates() -> dict:
+    try:
+        return json.loads(_updates_file().read_text())
+    except (OSError, ValueError):
+        return {"checked_at": None, "apps": {}}
+
+
+def _save_updates(data: dict) -> None:
+    try:
+        f = _updates_file()
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(json.dumps(data, indent=2))
+    except OSError as e:
+        _log.warning("Could not save app update status: %s", e)
+
+
+def _mark_current(app_id: str) -> None:
+    data = _load_updates()
+    if app_id in data.get("apps", {}):
+        data["apps"][app_id].update({"image_update": False, "config_update": False, "update_available": False})
+        _save_updates(data)
+
+
+def get_app_updates() -> dict:
+    """Last check result (no network): {"checked_at", "apps": {app_id: {...}}}."""
+    return _load_updates()
+
+
+def _installed_catalog_apps() -> list[tuple[dict, dict]]:
+    """(catalog app, container) for each installed catalog app (matched by container name)."""
+    by_name = {c["name"]: c for c in get_containers()}
+    return [(a, by_name[a["id"]]) for a in APP_CATALOG if a["id"] in by_name]
+
+
+def _inspect(container: str) -> tuple[str, str | None]:
+    """(image id the container runs, its nasos.config label or None)."""
+    out = subprocess.check_output(
+        ["docker", "inspect", "--format", '{{.Image}}|{{index .Config.Labels "nasos.config"}}', container],
+        text=True, stderr=subprocess.DEVNULL, timeout=15,
+    ).strip()
+    image_id, _, label = out.partition("|")
+    return image_id, (label if label and label != "<no value>" else None)
+
+
+def _image_id(image: str) -> str | None:
+    try:
+        return subprocess.check_output(
+            ["docker", "image", "inspect", "--format", "{{.Id}}", image],
+            text=True, stderr=subprocess.DEVNULL, timeout=15,
+        ).strip() or None
+    except (subprocess.CalledProcessError, FileNotFoundError, subprocess.TimeoutExpired):
+        return None
+
+
+def check_app_updates() -> dict:
+    """Check every installed catalog app for a newer image or changed settings."""
+    from datetime import datetime, timezone
+    apps: dict[str, dict] = {}
+    for app, container in _installed_catalog_apps():
+        entry = {"name": app["name"], "image_update": False, "config_update": False, "error": None}
+        if not _is_linux:
+            # Dev: no registry — only settings changes can be detected
+            entry["config_update"] = container.get("labels", {}).get("nasos.config") != config_fingerprint(app)
+        else:
+            try:
+                running_image, label = _inspect(app["id"])
+                entry["config_update"] = label != config_fingerprint(app)
+                try:
+                    _docker(["docker", "pull", app["image"]])
+                except RuntimeError as e:
+                    entry["error"] = f"Couldn't check for a new version: {e}"
+                latest = _image_id(app["image"])
+                entry["image_update"] = bool(latest and running_image and latest != running_image)
+            except (subprocess.CalledProcessError, FileNotFoundError, subprocess.TimeoutExpired) as e:
+                entry["error"] = f"Couldn't inspect the container: {e}"
+        entry["update_available"] = entry["image_update"] or entry["config_update"]
+        apps[app["id"]] = entry
+    data = {"checked_at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "apps": apps}
+    _save_updates(data)
+    return data
+
+
+def update_app(app_id: str) -> dict:
+    """Recreate an installed catalog app from the latest image and catalog settings.
+
+    The old container is renamed and kept until the new one is running, and restored if
+    the new one fails to start. Config folders are bind mounts, so settings carry over.
+    """
+    if not _VALID_APP_ID.match(app_id):
+        return {"ok": False, "error": "Invalid app ID"}
+    app = next((a for a in APP_CATALOG if a["id"] == app_id), None)
+    if not app:
+        return {"ok": False, "error": "App not found in catalog"}
+
+    result = {"ok": True, "app": app_id, "web_ui": _web_ui_url(app)}
+
+    if not _is_linux:
+        for c in _MOCK_CONTAINERS:
+            if c["name"] == app_id:
+                c.setdefault("labels", {})["nasos.config"] = config_fingerprint(app)
+                break
+        else:
+            return {"ok": False, "error": f"{app['name']} is not installed"}
+        _mark_current(app_id)
+        return result
+
+    old = f"{app_id}-nasos-previous"
+    try:
+        old_image, _ = _inspect(app_id)
+    except (subprocess.CalledProcessError, FileNotFoundError, subprocess.TimeoutExpired):
+        return {"ok": False, "error": f"{app['name']} is not installed"}
+
+    try:
+        _pull_image(app["image"])
+    except (RuntimeError, FileNotFoundError) as e:
+        return {"ok": False, "error": str(e)}
+
+    subprocess.run(["docker", "rm", "-f", old], capture_output=True)  # leftover from a failed update
+    try:
+        _docker(["docker", "stop", app_id])
+        _docker(["docker", "rename", app_id, old])
+    except RuntimeError as e:
+        subprocess.run(["docker", "start", app_id], capture_output=True)
+        return {"ok": False, "error": f"Couldn't stop the running app: {e}"}
+
+    try:
+        _docker(build_run_cmd(app))
+    except (RuntimeError, FileNotFoundError) as e:
+        # Put the previous version back
+        subprocess.run(["docker", "rm", "-f", app_id], capture_output=True)
+        subprocess.run(["docker", "rename", old, app_id], capture_output=True)
+        subprocess.run(["docker", "start", app_id], capture_output=True)
+        return {"ok": False, "error": f"Update failed, previous version restored: {e}"}
+
+    subprocess.run(["docker", "rm", "-f", old], capture_output=True)
+    if old_image and old_image != _image_id(app["image"]):
+        # Free the space of the replaced image if nothing else uses it
+        subprocess.run(["docker", "image", "rm", old_image], capture_output=True)
+
+    _mark_current(app_id)
+    warnings = _open_firewall(app.get("firewall_ports", [])) + _write_mdns(app)
+    if warnings:
+        result["warnings"] = warnings
+    return result
+

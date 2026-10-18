@@ -31,6 +31,7 @@ import { ChangePasswordModal } from '../apps/ForceChangePassword/ForceChangePass
 import { FileOpsModal } from '../apps/FileManager/FileOpsModal'
 import { Dock } from './Dock'
 import { useUpdateCheck } from '../hooks/useUpdateCheck'
+import { useAppUpdateCheck } from '../hooks/useAppUpdateCheck'
 import { useDesktopSync } from '../hooks/useDesktopSync'
 import { useLayoutStore } from '../store/layoutStore'
 import { useDashboardStore } from '../store/dashboardStore'
@@ -40,6 +41,7 @@ export function Desktop() {
   useFileOpsWebSocket()
   useThemeSyncWebSocket()
   useUpdateCheck()
+  useAppUpdateCheck()
   useDesktopSync()
   const { showAltTab, altTabIndex } = useKeyboardShortcuts()
 
@@ -94,7 +96,7 @@ export function Desktop() {
       case 'backup-manager':
         return <BackupManager />
       case 'docker-manager':
-        return <DockerManager />
+        return <DockerManager initialTab={(win as any).appMeta?.tab} />
       case 'file-manager':
         return <FileManager windowId={windowId} />
       case 'log-viewer':

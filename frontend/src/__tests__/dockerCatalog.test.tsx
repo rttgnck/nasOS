@@ -18,12 +18,20 @@ const samedia = {
 
 let containers: { id: string; name: string; image: string; status: string; state: string; ports: object }[] = []
 let installFails = false
+let updates: { checked_at: string | null; apps: Record<string, object> } = { checked_at: null, apps: {} }
+let updated: string[] = []
 const installedSamedia = () => [{ id: 'abc', name: 'samedia', image: samedia.image, status: 'running', state: 'running', ports: {} }]
 
 vi.mock('../hooks/useApi', () => ({
   api: vi.fn(async (path: string, opts?: RequestInit) => {
     if (path === '/api/docker/catalog') return { apps: [samedia] }
     if (path === '/api/docker/containers') return { containers }
+    if (path === '/api/docker/updates') return updates
+    if (path === '/api/docker/update/samedia' && opts?.method === 'POST') {
+      updated.push('samedia')
+      updates = { ...updates, apps: { samedia: { ...updates.apps.samedia, update_available: false, image_update: false } } }
+      return { ok: true, app: 'samedia', web_ui: '8097/' }
+    }
     if (path === '/api/docker/install/samedia' && opts?.method === 'POST') {
       containers = installedSamedia()
       if (installFails) throw new Error('Conflict. The container name "/samedia" is already in use.')
@@ -43,6 +51,8 @@ const { CatalogView } = await import('../apps/DockerManager/DockerManager')
 beforeEach(() => {
   containers = []
   installFails = false
+  updates = { checked_at: null, apps: {} }
+  updated = []
   useSystemStore.setState({ notifications: [] })
   useWindowStore.setState({ windows: [], focusedWindowId: null, nextZIndex: 1 })
 })
@@ -141,6 +151,22 @@ describe('CatalogView', () => {
     const notif = useSystemStore.getState().notifications[0]!
     expect(notif.title).toBe('Install Failed')
     expect(notif.message).toContain('already in use')
+  })
+
+  it('offers Update for an installed app with a new version and applies it', async () => {
+    containers = installedSamedia()
+    updates = {
+      checked_at: '2026-10-18T06:00:00+00:00',
+      apps: { samedia: { name: 'Samedia Media Server', image_update: true, config_update: false, update_available: true, error: null } },
+    }
+    render(<CatalogView />)
+    expect(await screen.findByText('New version available')).toBeInTheDocument()
+    expect(screen.getByText('1 update available')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Update' }))
+    await waitFor(() => expect(updated).toEqual(['samedia']))
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Update' })).toBeNull())
+    expect(useSystemStore.getState().notifications[0]!.title).toBe('App Updated')
   })
 
   it('uses window.open in a remote browser', async () => {

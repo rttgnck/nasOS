@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Box, ExternalLink, FileText, Play, RotateCcw, Square, Trash2 } from 'lucide-react'
+import { ArrowUpCircle, Box, ExternalLink, FileText, Play, RefreshCw, RotateCcw, Square, Trash2 } from 'lucide-react'
 import { api } from '../../hooks/useApi'
 import { useSystemStore } from '../../store/systemStore'
 import { catalogWebUi, openWebUi } from './webUi'
@@ -43,10 +43,34 @@ interface InstallResult {
   warnings?: string[]
 }
 
-type DockerTab = 'containers' | 'catalog'
+interface AppUpdate {
+  name: string
+  image_update: boolean
+  config_update: boolean
+  update_available: boolean
+  error: string | null
+}
 
-export function DockerManager() {
-  const [tab, setTab] = useState<DockerTab>('containers')
+export interface AppUpdates {
+  checked_at: string | null
+  apps: Record<string, AppUpdate>
+}
+
+export type DockerTab = 'containers' | 'catalog'
+
+function updateReason(u: AppUpdate): string {
+  if (u.image_update && u.config_update) return 'New version and settings'
+  return u.image_update ? 'New version available' : 'Updated settings available'
+}
+
+function formatChecked(iso: string | null): string {
+  if (!iso) return 'Never checked'
+  const d = new Date(iso)
+  return `Checked ${d.toLocaleDateString()} ${d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+}
+
+export function DockerManager({ initialTab = 'containers' }: { initialTab?: DockerTab }) {
+  const [tab, setTab] = useState<DockerTab>(initialTab)
 
   return (
     <div className="dk-root">
@@ -288,6 +312,13 @@ export function CatalogView() {
   const [confirmUninstall, setConfirmUninstall] = useState<string | null>(null)
   const [justInstalled, setJustInstalled] = useState<string | null>(null)
   const [filter, setFilter] = useState('')
+  const [updates, setUpdates] = useState<AppUpdates>({ checked_at: null, apps: {} })
+  const [checking, setChecking] = useState(false)
+  const [updating, setUpdating] = useState<string | null>(null)
+
+  const loadUpdates = useCallback(async () => {
+    try { setUpdates(await api<AppUpdates>('/api/docker/updates')) } catch { /* ignore */ }
+  }, [])
 
   const loadInstalled = useCallback(async () => {
     try {
@@ -299,7 +330,8 @@ export function CatalogView() {
   useEffect(() => {
     api<{ apps: CatalogApp[] }>('/api/docker/catalog').then((d) => setApps(d.apps)).catch(() => {})
     loadInstalled()
-  }, [loadInstalled])
+    loadUpdates()
+  }, [loadInstalled, loadUpdates])
 
   const notify = useSystemStore.getState().addNotification
 
@@ -328,6 +360,43 @@ export function CatalogView() {
       setInstalling(null)
       // Re-read even on failure: the container may exist from an earlier attempt
       await loadInstalled()
+    }
+  }
+
+  const handleCheckUpdates = async () => {
+    setChecking(true)
+    try {
+      const res = await api<AppUpdates>('/api/docker/updates/check', { method: 'POST' })
+      setUpdates(res)
+      const n = Object.values(res.apps).filter((u) => u.update_available).length
+      notify('App Updates', n ? `${n} app update${n > 1 ? 's' : ''} available` : 'All apps are up to date', n ? 'info' : 'success')
+    } catch (e) {
+      notify('Update Check Failed', e instanceof Error ? e.message : 'Could not check for updates', 'error')
+    }
+    finally { setChecking(false) }
+  }
+
+  const handleUpdate = async (appId: string) => {
+    const app = apps.find((a) => a.id === appId)
+    const name = app?.name || appId
+    setUpdating(appId)
+    try {
+      const res = await api<InstallResult>(`/api/docker/update/${appId}`, { method: 'POST' })
+      const webUi = res.web_ui
+      notify(
+        'App Updated',
+        `${name} has been updated — its settings and data are kept`,
+        'success',
+        webUi ? { label: `Open ${name}`, onClick: () => openWebUi(name, webUi, { theme: app?.web_ui?.theme }) } : undefined,
+      )
+      if (res.warnings?.length) notify('App Updated with Warnings', res.warnings.join('; '), 'warning')
+    } catch (e) {
+      const reason = e instanceof Error && e.message ? `: ${e.message}` : ''
+      notify('Update Failed', `Failed to update ${name}${reason}`, 'error')
+    }
+    finally {
+      setUpdating(null)
+      await Promise.all([loadUpdates(), loadInstalled()])
     }
   }
 
@@ -362,6 +431,18 @@ export function CatalogView() {
 
   return (
     <div className="dk-content">
+      <div className="dk-updates-bar">
+        <span className="dk-updates-info">
+          {(() => {
+            const n = Object.entries(updates.apps).filter(([id, u]) => u.update_available && installed.has(id)).length
+            return n ? <b>{n} update{n > 1 ? 's' : ''} available</b> : 'Apps are up to date'
+          })()}
+          <span className="dk-updates-checked"> · {formatChecked(updates.checked_at)}</span>
+        </span>
+        <button className="dk-btn dk-btn-check" onClick={handleCheckUpdates} disabled={checking}>
+          <RefreshCw size={13} className={checking ? 'dk-spin' : ''} /> {checking ? 'Checking...' : 'Check for updates'}
+        </button>
+      </div>
       <div className="dk-catalog-filters">
         <button
           className={`dk-filter ${!filter ? 'active' : ''}`}
@@ -383,6 +464,7 @@ export function CatalogView() {
       <div className="dk-catalog-grid">
         {filtered.map((app) => {
           const isInstalled = installed.has(app.id)
+          const upd = isInstalled ? updates.apps[app.id] : undefined
           const webUi = catalogWebUi(app.web_ui)
           return (
             <div key={app.id} className="dk-app-card">
@@ -397,6 +479,9 @@ export function CatalogView() {
                 {justInstalled === app.id && app.post_install && (
                   <div className="dk-app-note">{app.post_install}</div>
                 )}
+                {upd?.update_available && (
+                  <div className="dk-app-update"><ArrowUpCircle size={12} /> {updateReason(upd)}</div>
+                )}
               </div>
               {isInstalled ? (
                 confirmUninstall === app.id ? (
@@ -409,6 +494,15 @@ export function CatalogView() {
                   </div>
                 ) : (
                   <div className="dk-app-actions">
+                    {upd?.update_available && (
+                      <button
+                        className="dk-btn dk-btn-install"
+                        onClick={() => handleUpdate(app.id)}
+                        disabled={updating === app.id}
+                      >
+                        {updating === app.id ? 'Updating...' : 'Update'}
+                      </button>
+                    )}
                     {webUi && (
                       <button className="dk-btn dk-btn-open" onClick={() => openWebUi(app.name, webUi, { theme: app.web_ui?.theme })}>
                         <ExternalLink size={13} /> Open

@@ -5176,6 +5176,15 @@
 .dk-app-note { font-size: 11px; color: #a5b4fc; line-height: 1.4; margin-bottom: 10px; padding: 6px 8px; border-radius: 6px; background: rgba(100, 120, 255, 0.08); }
 .dk-btn-danger { color: #ef5350; border-color: rgba(239, 83, 80, 0.3); }
 .dk-app-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.dk-app-update { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: #8892ff; margin-bottom: 8px; }
+.dk-updates-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; font-size: 12px; color: #8892b0; }
+.dk-updates-info { flex: 1; min-width: 160px; }
+.dk-updates-info b { color: #a5b4fc; font-weight: 600; }
+.dk-updates-checked { color: #5a6785; }
+.dk-btn-check { display: inline-flex; align-items: center; gap: 6px; }
+.dk-btn-check:disabled { opacity: 0.6; cursor: wait; }
+@keyframes dk-spin { to { transform: rotate(360deg); } }
+.dk-spin { animation: dk-spin 1s linear infinite; }
 .dk-btn.dk-btn-danger:disabled { opacity: 0.5; cursor: wait; }
 .dk-btn-danger:hover { background: rgba(239, 83, 80, 0.1); }
 .dk-remove-confirm { display: flex; align-items: center; gap: 6px; font-size: 11px; color: #8892b0; }

@@ -38,6 +38,19 @@ _UPDATE_CHECK_INTERVAL = 86400  # 24 hours
 _DISK_SCAN_INTERVAL = 15  # seconds
 
 
+async def _daily_app_update_checker():
+    """Check installed App Store apps for new versions once a day."""
+    from app.services.docker_service import check_app_updates
+    await asyncio.sleep(120)  # let the system settle (and Docker start) after boot
+    while True:
+        try:
+            await asyncio.to_thread(check_app_updates)
+        except Exception as exc:  # never let the checker die
+            import logging
+            logging.getLogger("nasos.app_updates").warning("App update check failed: %s", exc)
+        await asyncio.sleep(_UPDATE_CHECK_INTERVAL)
+
+
 async def _daily_update_checker():
     """Background task that checks for updates once daily."""
     await asyncio.sleep(30)  # initial delay to let the app start up
@@ -76,12 +89,14 @@ async def lifespan(app: FastAPI):
     ensure_admin_user()
     # Start daily update checker
     update_task = asyncio.create_task(_daily_update_checker())
+    app_update_task = asyncio.create_task(_daily_app_update_checker())
     # Start disk auto-mount scanner
     disk_scan_task = asyncio.create_task(_disk_scanner())
     # Start system-backup scheduler
     start_backup_scheduler()
     yield
     update_task.cancel()
+    app_update_task.cancel()
     disk_scan_task.cancel()
     stop_backup_scheduler()
 

@@ -4,11 +4,14 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from app.services.docker_service import (
+    check_app_updates,
     container_action,
     get_app_catalog,
     get_container_logs,
+    get_app_updates,
     get_containers,
     install_app,
+    update_app,
 )
 
 router = APIRouter(prefix="/api/docker", tags=["docker"])
@@ -56,3 +59,25 @@ async def install(app_id: str):
     if not result.get("ok"):
         raise HTTPException(status_code=500, detail=result.get("error"))
     return result
+
+
+@router.get("/updates")
+async def app_updates():
+    """Last App Store update check (cached; no network)."""
+    return get_app_updates()
+
+
+@router.post("/updates/check")
+async def check_updates():
+    """Check installed apps for new versions or changed settings now (pulls images)."""
+    return await asyncio.to_thread(check_app_updates)
+
+
+@router.post("/update/{app_id}")
+async def update(app_id: str):
+    """Update an installed app to the latest image and catalog settings; its data is kept."""
+    result = await asyncio.to_thread(update_app, app_id)
+    if not result.get("ok"):
+        raise HTTPException(status_code=500, detail=result.get("error"))
+    return result
+
