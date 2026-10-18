@@ -157,3 +157,29 @@ def test_linux_remove_cleans_up_mdns(monkeypatch):
     monkeypatch.setattr(docker_service, "_helper", lambda *a: calls.append(list(a)) or True)
     assert docker_service.container_action("abc123", "remove")["ok"]
     assert calls == [["docker", "rm", "-f", "abc123"], ["remove-app-mdns", "samedia"]]
+
+
+def test_linux_install_uses_local_image_when_pull_fails(monkeypatch):
+    calls = []
+
+    def check_call(cmd):
+        calls.append(cmd)
+        if cmd[:2] == ["docker", "pull"]:
+            raise docker_service.subprocess.CalledProcessError(1, cmd)
+
+    monkeypatch.setattr(docker_service, "_is_linux", True)
+    monkeypatch.setattr(docker_service.subprocess, "check_call", check_call)
+    monkeypatch.setattr(docker_service, "_image_present", lambda image: True)
+    monkeypatch.setattr(docker_service, "_helper", lambda *a: True)
+    assert docker_service.install_app("samedia")["ok"]
+    assert calls[1][:2] == ["docker", "run"]
+
+
+def test_linux_install_fails_when_pull_fails_and_no_local_image(monkeypatch):
+    def check_call(cmd):
+        raise docker_service.subprocess.CalledProcessError(1, cmd)
+
+    monkeypatch.setattr(docker_service, "_is_linux", True)
+    monkeypatch.setattr(docker_service.subprocess, "check_call", check_call)
+    monkeypatch.setattr(docker_service, "_image_present", lambda image: False)
+    assert not docker_service.install_app("samedia")["ok"]

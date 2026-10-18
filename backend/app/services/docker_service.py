@@ -492,6 +492,23 @@ def _remove_mdns(app_id: str) -> None:
         _helper("remove-app-mdns", app_id)
 
 
+def _image_present(image: str) -> bool:
+    return subprocess.run(
+        ["docker", "image", "inspect", image],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    ).returncode == 0
+
+
+def _pull_image(image: str) -> None:
+    """Pull the image, falling back to a locally built copy when the registry is unreachable."""
+    try:
+        subprocess.check_call(["docker", "pull", image])
+    except subprocess.CalledProcessError:
+        if not _image_present(image):
+            raise
+        _log.warning("docker pull %s failed; using the local image", image)
+
+
 def install_app(app_id: str) -> dict:
     """Install an app from the catalog (docker pull + run)."""
     if not _VALID_APP_ID.match(app_id):
@@ -528,7 +545,7 @@ def install_app(app_id: str) -> dict:
         return result
 
     try:
-        subprocess.check_call(["docker", "pull", app["image"]])
+        _pull_image(app["image"])
         subprocess.check_call(build_run_cmd(app))
     except (subprocess.CalledProcessError, FileNotFoundError) as e:
         return {"ok": False, "error": str(e)}

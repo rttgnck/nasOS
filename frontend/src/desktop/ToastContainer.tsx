@@ -21,7 +21,8 @@ export function ToastContainer() {
     if (notifications.length === 0) return
 
     const newest = notifications[0] // notifications are prepended
-    if (newest && newest.id > lastSeenRef.current) {
+    // Compare by identity: ids are "notif-N" strings, so `>` breaks at notif-10
+    if (newest && newest.id !== lastSeenRef.current) {
       lastSeenRef.current = newest.id
       const toast: Toast = {
         id: newest.id,
