@@ -18,7 +18,8 @@ async def test_create_share(auth_client):
     """POST /api/shares should create a new share."""
     resp = await auth_client.post("/api/shares", json={
         "name": "test-share",
-        "path": "/mnt/data/test",
+        "path": "/srv/nasos/shares/test",
+        "create_folder": True,
         "protocol": "smb",
         "description": "Test share",
     })
@@ -35,7 +36,8 @@ async def test_create_and_list_shares(auth_client):
     # Create
     await auth_client.post("/api/shares", json={
         "name": "media",
-        "path": "/mnt/data/media",
+        "path": "/srv/nasos/shares/media",
+        "create_folder": True,
         "protocol": "smb",
     })
 
@@ -53,7 +55,8 @@ async def test_toggle_share(auth_client):
     # Create
     resp = await auth_client.post("/api/shares", json={
         "name": "toggle-test",
-        "path": "/mnt/data/toggle",
+        "path": "/srv/nasos/shares/toggle",
+        "create_folder": True,
         "protocol": "nfs",
     })
     share_id = resp.json()["id"]
@@ -75,7 +78,8 @@ async def test_delete_share(auth_client):
     # Create
     resp = await auth_client.post("/api/shares", json={
         "name": "delete-me",
-        "path": "/mnt/data/del",
+        "path": "/srv/nasos/shares/del",
+        "create_folder": True,
         "protocol": "smb",
     })
     share_id = resp.json()["id"]

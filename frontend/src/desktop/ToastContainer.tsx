@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { AlertTriangle, CheckCircle2, Info, XCircle } from 'lucide-react'
-import { useSystemStore } from '../store/systemStore'
+import { useSystemStore, type NotificationAction } from '../store/systemStore'
 
 interface Toast {
   id: string
@@ -8,6 +8,7 @@ interface Toast {
   message: string
   type: 'info' | 'warning' | 'error' | 'success'
   exiting: boolean
+  action?: NotificationAction
 }
 
 export function ToastContainer() {
@@ -20,7 +21,8 @@ export function ToastContainer() {
     if (notifications.length === 0) return
 
     const newest = notifications[0] // notifications are prepended
-    if (newest && newest.id > lastSeenRef.current) {
+    // Compare by identity: ids are "notif-N" strings, so `>` breaks at notif-10
+    if (newest && newest.id !== lastSeenRef.current) {
       lastSeenRef.current = newest.id
       const toast: Toast = {
         id: newest.id,
@@ -28,10 +30,11 @@ export function ToastContainer() {
         message: newest.message,
         type: newest.type,
         exiting: false,
+        action: newest.action,
       }
       setToasts((prev) => [...prev, toast].slice(-5)) // max 5 toasts
 
-      // Auto-dismiss after 5s
+      // Auto-dismiss after 5s (longer when there's a button to press)
       setTimeout(() => {
         setToasts((prev) =>
           prev.map((t) => (t.id === toast.id ? { ...t, exiting: true } : t))
@@ -39,7 +42,7 @@ export function ToastContainer() {
         setTimeout(() => {
           setToasts((prev) => prev.filter((t) => t.id !== toast.id))
         }, 300) // exit animation duration
-      }, 5000)
+      }, toast.action ? 12000 : 5000)
     }
   }, [notifications])
 
@@ -74,6 +77,14 @@ export function ToastContainer() {
           <div className="toast-content">
             <div className="toast-title">{toast.title}</div>
             <div className="toast-message">{toast.message}</div>
+            {toast.action && (
+              <button
+                className="toast-action"
+                onClick={() => { toast.action!.onClick(); dismissToast(toast.id) }}
+              >
+                {toast.action.label}
+              </button>
+            )}
           </div>
           <button className="toast-close" onClick={() => dismissToast(toast.id)}>✕</button>
         </div>

@@ -24,12 +24,14 @@ import { SystemMonitor } from '../apps/SystemMonitor/SystemMonitor'
 import { TextEditor } from '../apps/TextEditor/TextEditor'
 import { MediaViewer } from '../apps/MediaViewer/MediaViewer'
 import { Terminal } from '../apps/Terminal/Terminal'
+import { WebView } from '../apps/WebView/WebView'
 import { PlaceholderApp } from '../apps/PlaceholderApp'
 import { ToastContainer } from './ToastContainer'
 import { ChangePasswordModal } from '../apps/ForceChangePassword/ForceChangePassword'
 import { FileOpsModal } from '../apps/FileManager/FileOpsModal'
 import { Dock } from './Dock'
 import { useUpdateCheck } from '../hooks/useUpdateCheck'
+import { useAppUpdateCheck } from '../hooks/useAppUpdateCheck'
 import { useDesktopSync } from '../hooks/useDesktopSync'
 import { useLayoutStore } from '../store/layoutStore'
 import { useDashboardStore } from '../store/dashboardStore'
@@ -39,6 +41,7 @@ export function Desktop() {
   useFileOpsWebSocket()
   useThemeSyncWebSocket()
   useUpdateCheck()
+  useAppUpdateCheck()
   useDesktopSync()
   const { showAltTab, altTabIndex } = useKeyboardShortcuts()
 
@@ -93,7 +96,7 @@ export function Desktop() {
       case 'backup-manager':
         return <BackupManager />
       case 'docker-manager':
-        return <DockerManager />
+        return <DockerManager initialTab={(win as any).appMeta?.tab} />
       case 'file-manager':
         return <FileManager windowId={windowId} />
       case 'log-viewer':
@@ -135,6 +138,10 @@ export function Desktop() {
         ) : (
           <PlaceholderApp appId={appId} title={title} />
         )
+      }
+      case 'web-view': {
+        const meta = (win as any).appMeta
+        return meta?.url ? <WebView url={meta.url} theme={!!meta.theme} /> : <PlaceholderApp appId={appId} title={title} />
       }
       default:
         return <PlaceholderApp appId={appId} title={title} />

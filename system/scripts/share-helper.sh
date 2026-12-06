@@ -180,9 +180,89 @@ case "$CMD" in
     done
     ;;
 
+  ufw-allow)
+    # Open a port for an App Store app. Usage: share-helper.sh ufw-allow <port>/<tcp|udp>
+    PORT_SPEC="${1:?Usage: share-helper.sh ufw-allow <port>/<tcp|udp>}"
+    if ! [[ "$PORT_SPEC" =~ ^[0-9]{1,5}/(tcp|udp)$ ]] || (( 10#${PORT_SPEC%/*} < 1 || 10#${PORT_SPEC%/*} > 65535 )); then
+      echo "Invalid port spec: $PORT_SPEC" >&2
+      exit 1
+    fi
+    command -v ufw >/dev/null 2>&1 || { echo "ufw not installed" >&2; exit 1; }
+    ufw allow "$PORT_SPEC" >/dev/null
+    ;;
+
+  write-app-mdns)
+    # Advertise an App Store app via Avahi while it is installed.
+    # Usage: share-helper.sh write-app-mdns <app_id> <_type._tcp> <port> <name> [txt...]
+    APP_ID="${1:?Usage: share-helper.sh write-app-mdns <app_id> <type> <port> <name> [txt...]}"
+    SVC_TYPE="${2:?service type required}"
+    SVC_PORT="${3:?port required}"
+    SVC_NAME="${4:?name required}"
+    shift 4
+    [[ "$APP_ID" =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$ ]] || { echo "Invalid app id" >&2; exit 1; }
+    [[ "$SVC_TYPE" =~ ^_[a-z0-9-]{1,32}\._(tcp|udp)$ ]] || { echo "Invalid service type" >&2; exit 1; }
+    [[ "$SVC_PORT" =~ ^[0-9]{1,5}$ ]] || { echo "Invalid port" >&2; exit 1; }
+    [[ "$SVC_NAME" =~ ^[A-Za-z0-9\ %._-]{1,63}$ ]] || { echo "Invalid service name" >&2; exit 1; }
+    TXT_XML=""
+    for _txt in "$@"; do
+      [[ "$_txt" =~ ^[A-Za-z0-9_./=-]{1,255}$ ]] || { echo "Invalid txt record" >&2; exit 1; }
+      TXT_XML+="    <txt-record>${_txt}</txt-record>"$'\n'
+    done
+    mkdir -p /etc/avahi/services
+    SVC_FILE="/etc/avahi/services/nasos-app-${APP_ID}.service"
+    cat > "${SVC_FILE}.tmp" <<SVCXML
+<?xml version="1.0" standalone='no'?>
+<!DOCTYPE service-group SYSTEM "avahi-service.dtd">
+<service-group>
+  <name replace-wildcards="yes">${SVC_NAME}</name>
+  <service>
+    <type>${SVC_TYPE}</type>
+    <port>${SVC_PORT}</port>
+${TXT_XML}  </service>
+</service-group>
+SVCXML
+    chmod 644 "${SVC_FILE}.tmp"
+    mv "${SVC_FILE}.tmp" "$SVC_FILE"
+    ;;
+
+  remove-app-mdns)
+    APP_ID="${1:?Usage: share-helper.sh remove-app-mdns <app_id>}"
+    [[ "$APP_ID" =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$ ]] || { echo "Invalid app id" >&2; exit 1; }
+    rm -f "/etc/avahi/services/nasos-app-${APP_ID}.service"
+    ;;
+
+  delete-path)
+    # File Manager "delete as administrator" (password re-checked by the backend first).
+    # Only things *inside* a share, a mounted disk or a home folder; never those folders
+    # themselves, never system paths. Usage: share-helper.sh delete-path <absolute path>
+    TARGET="${1:?Usage: share-helper.sh delete-path <path>}"
+    NAME="$(basename -- "$TARGET")"
+    if [[ "$TARGET" != /* || "$NAME" == "." || "$NAME" == ".." || "$NAME" == "/" ]]; then
+      echo "Invalid path" >&2; exit 1
+    fi
+    # Resolve the parent (so symlinked folders can't point us elsewhere) but keep the last
+    # component as-is: rm removes a symlink itself, never what it points to.
+    PARENT="$(realpath -e -- "$(dirname -- "$TARGET")" 2>/dev/null)" || { echo "Not found" >&2; exit 1; }
+    REAL="${PARENT%/}/$NAME"
+    [[ -e "$REAL" || -L "$REAL" ]] || { echo "Not found" >&2; exit 1; }
+    ALLOWED=0
+    case "$REAL" in
+      /srv/nasos/shares/?*) ALLOWED=1 ;;
+      /home/*/?*) ALLOWED=1 ;;
+      /mnt/*/?*)
+        # Must be on a disk actually mounted under /mnt (not an empty folder on the SD card)
+        MNT="$(findmnt -n -o TARGET --target "$PARENT" 2>/dev/null)"
+        [[ "$MNT" == /mnt/?* ]] && ALLOWED=1 ;;
+    esac
+    if [[ "$ALLOWED" -ne 1 ]]; then
+      echo "Refusing to delete outside shares, mounted disks and home folders: $REAL" >&2; exit 1
+    fi
+    rm -rf --one-file-system -- "$REAL"
+    ;;
+
   *)
     echo "Unknown command: $CMD" >&2
-    echo "Usage: share-helper.sh {write-smb|reload-smb|write-exports|reload-nfs|add-smb-user|del-smb-user|set-password|create-user|delete-user|mkdir-share|add-user-groups}" >&2
+    echo "Usage: share-helper.sh {write-smb|reload-smb|write-exports|reload-nfs|add-smb-user|del-smb-user|set-password|create-user|delete-user|mkdir-share|add-user-groups|ufw-allow|write-app-mdns|remove-app-mdns|delete-path}" >&2
     exit 1
     ;;
 esac

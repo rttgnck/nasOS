@@ -86,6 +86,8 @@ app.whenReady().then(() => {
           " font-src 'self' https://cdn.jsdelivr.net data:;" +
           " img-src 'self' data: blob: http://localhost:*;" +
           " media-src 'self' blob: http://localhost:*;" +
+          // Installed App Store apps (e.g. Samedia admin) open in a nasOS window iframe
+          " frame-src 'self' http://localhost:* http://127.0.0.1:*;" +
           " worker-src 'self' blob: https://cdn.jsdelivr.net;"
         ],
       },

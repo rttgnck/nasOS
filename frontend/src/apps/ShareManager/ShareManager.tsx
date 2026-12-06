@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
+import { AlertTriangle, ChevronDown, ChevronRight, FolderOpen, HardDrive, Server } from 'lucide-react'
 import { api } from '../../hooks/useApi'
 import { useSystemStore } from '../../store/systemStore'
+import { FolderPicker, formatItems, locationLabel, type PathStatus } from './FolderPicker'
 
 interface Share {
   id: number
@@ -15,6 +17,7 @@ interface Share {
   allowed_hosts: string[]
   created_at: string | null
   updated_at: string | null
+  status?: PathStatus
 }
 
 interface ShareForm {
@@ -58,6 +61,52 @@ function buildConnectionPath(protocol: string, shareName: string, sharePath: str
   return `nasos.local/${shareName}`
 }
 
+const GUIDE_KEY = 'nasos.shares.guideOpen'
+
+function readGuideOpen(): boolean {
+  try { return localStorage.getItem(GUIDE_KEY) === '1' } catch { return false }
+}
+
+function ShareStatus({ status }: { status?: PathStatus }) {
+  if (!status) return null
+  const problem = status.error || status.warning
+  return (
+    <div className="shr-card-status">
+      {status.location && (
+        <span className="shr-card-location">
+          {status.location.kind === 'disk' ? <HardDrive size={12} /> : <Server size={12} />}
+          {locationLabel(status.location)}
+          {status.item_count !== null && status.item_count > 0 && ` · ${formatItems(status.item_count)}`}
+        </span>
+      )}
+      {problem && (
+        <span className={status.error ? 'shr-card-problem shr-card-problem-error' : 'shr-card-problem'}>
+          <AlertTriangle size={12} /> {problem}
+        </span>
+      )}
+    </div>
+  )
+}
+
+/** Live feedback under the path field: which disk it's on, empty / missing / not mounted. */
+function PathHint({ status, checking }: { status: PathStatus | null; checking: boolean }) {
+  if (checking && !status) return <div className="shr-path-hint">Checking…</div>
+  if (!status) return null
+  if (status.error) {
+    return <div className="shr-path-hint shr-path-hint-error"><AlertTriangle size={12} /> {status.error}</div>
+  }
+  return (
+    <div className={`shr-path-hint ${status.warning ? 'shr-path-hint-warn' : 'shr-path-hint-ok'}`}>
+      {status.location?.kind === 'disk' ? <HardDrive size={12} /> : <Server size={12} />}
+      <span>
+        On {locationLabel(status.location)}
+        {status.exists && status.item_count ? ` · ${formatItems(status.item_count)}` : ''}
+        {status.warning ? ` — ${status.warning}` : ''}
+      </span>
+    </div>
+  )
+}
+
 function CopyButton({ text }: { text: string }) {
   const [copied, setCopied] = useState(false)
   const handleCopy = async () => {
@@ -84,6 +133,19 @@ export function ShareManager() {
   const [editingId, setEditingId] = useState<number | null>(null)
   const [form, setForm] = useState<ShareForm>(emptyForm)
   const [error, setError] = useState('')
+  const [picking, setPicking] = useState(false)
+  const [pathStatus, setPathStatus] = useState<PathStatus | null>(null)
+  const [checkingPath, setCheckingPath] = useState(false)
+  const [confirmCreate, setConfirmCreate] = useState(false)
+  const [originalPath, setOriginalPath] = useState('')
+  const [guideOpen, setGuideOpen] = useState(readGuideOpen)
+
+  const toggleGuide = () => {
+    setGuideOpen((open) => {
+      try { localStorage.setItem(GUIDE_KEY, open ? '0' : '1') } catch { /* ignore */ }
+      return !open
+    })
+  }
 
   const loadShares = useCallback(async () => {
     try {
@@ -100,10 +162,18 @@ export function ShareManager() {
     loadShares()
   }, [loadShares])
 
+  const resetWizard = () => {
+    setError('')
+    setPicking(false)
+    setPathStatus(null)
+    setConfirmCreate(false)
+  }
+
   const openCreate = () => {
     setForm(emptyForm)
     setEditingId(null)
-    setError('')
+    setOriginalPath('')
+    resetWizard()
     setShowWizard(true)
   }
 
@@ -119,29 +189,65 @@ export function ShareManager() {
       allowed_hosts: share.allowed_hosts.join(','),
     })
     setEditingId(share.id)
-    setError('')
+    setOriginalPath(share.path)
+    resetWizard()
     setShowWizard(true)
+  }
+
+  // Check the typed path as the user edits it (debounced)
+  useEffect(() => {
+    if (!showWizard || picking) return
+    const path = form.path.trim()
+    setConfirmCreate(false)
+    if (!path) { setPathStatus(null); return }
+    let cancelled = false
+    setCheckingPath(true)
+    const t = setTimeout(async () => {
+      try {
+        const st = await api<PathStatus>(`/api/shares/check-path?path=${encodeURIComponent(path)}`)
+        if (!cancelled) setPathStatus(st)
+      } catch { if (!cancelled) setPathStatus(null) }
+      finally { if (!cancelled) setCheckingPath(false) }
+    }, 300)
+    return () => { cancelled = true; clearTimeout(t) }
+  }, [form.path, showWizard, picking])
+
+  const pickFolder = (path: string) => {
+    const name = form.name.trim() ? form.name : path.split('/').filter(Boolean).pop() || ''
+    setForm({ ...form, path, name })
+    setPicking(false)
   }
 
   const notify = useSystemStore((s) => s.addNotification)
 
-  const handleSave = async () => {
+  const handleSave = async (createFolder = false) => {
     if (!form.name.trim() || !form.path.trim()) {
       setError('Name and path are required')
       return
     }
+    const pathChanged = form.path.trim() !== originalPath
+    if (pathChanged && pathStatus?.error) {
+      setError(pathStatus.error)
+      return
+    }
+    // Never create a folder silently: that's how a share ends up empty
+    if (pathChanged && pathStatus && !pathStatus.exists && !createFolder) {
+      setConfirmCreate(true)
+      return
+    }
 
+    const body = JSON.stringify({ ...form, create_folder: createFolder })
     try {
       if (editingId) {
         await api(`/api/shares/${editingId}`, {
           method: 'PUT',
-          body: JSON.stringify(form),
+          body,
         })
         notify('Share Updated', `"${form.name}" has been updated`, 'success')
       } else {
         await api('/api/shares', {
           method: 'POST',
-          body: JSON.stringify(form),
+          body,
         })
         notify('Share Created', `"${form.name}" (${PROTOCOL_LABELS[form.protocol]}) is now available`, 'success')
       }
@@ -184,9 +290,11 @@ export function ShareManager() {
   return (
     <div className="shr-root">
       {/* Connection guide banner */}
-      <div className="shr-connect-guide">
-        <div className="shr-connect-guide-title">📡 How to Connect</div>
-        <div className="shr-connect-guide-rows">
+      <div className={`shr-connect-guide ${guideOpen ? '' : 'shr-connect-guide-collapsed'}`}>
+        <button className="shr-connect-guide-title" onClick={toggleGuide} aria-expanded={guideOpen}>
+          {guideOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />} 📡 How to Connect
+        </button>
+        {guideOpen && <div className="shr-connect-guide-rows">
           <div className="shr-connect-guide-row">
             <span className="shr-connect-guide-label">Guest / no password:</span>
             <span>Connect to the share path below and choose <em>Guest</em> when prompted</span>
@@ -195,7 +303,7 @@ export function ShareManager() {
             <span className="shr-connect-guide-label">Dashboard login:</span>
             <span>Go to <strong>Settings → Users → Set Password</strong> to activate your SMB credentials first, then connect with your username and that password</span>
           </div>
-        </div>
+        </div>}
       </div>
 
       {/* Toolbar */}
@@ -268,6 +376,7 @@ export function ShareManager() {
               </div>
               <div className="shr-card-body">
                 <div className="shr-card-path">{share.path}</div>
+                <ShareStatus status={share.status} />
                 {share.enabled && (
                   <div className="shr-card-connect">
                     <span className="shr-connect-label">Connect:</span>
@@ -298,7 +407,7 @@ export function ShareManager() {
         <div className="shr-overlay" onClick={() => setShowWizard(false)}>
           <div className="shr-wizard" onClick={(e) => e.stopPropagation()}>
             <div className="shr-wizard-header">
-              <h3>{editingId ? 'Edit Share' : 'Create New Share'}</h3>
+              <h3>{picking ? 'Choose a Folder' : editingId ? 'Edit Share' : 'Create New Share'}</h3>
               <button className="shr-btn-icon" onClick={() => setShowWizard(false)}>
                 ✕
               </button>
@@ -306,6 +415,13 @@ export function ShareManager() {
 
             {error && <div className="shr-wizard-error">{error}</div>}
 
+            {picking ? (
+              <FolderPicker
+                initialPath={form.path.trim() && !pathStatus?.error && pathStatus?.exists ? form.path.trim() : undefined}
+                onSelect={pickFolder}
+                onCancel={() => setPicking(false)}
+              />
+            ) : (<>
             <div className="shr-wizard-body">
               <label className="shr-field">
                 <span>Share Name</span>
@@ -317,15 +433,21 @@ export function ShareManager() {
                 />
               </label>
 
-              <label className="shr-field">
-                <span>Path</span>
-                <input
-                  type="text"
-                  value={form.path}
-                  onChange={(e) => setForm({ ...form, path: e.target.value })}
-                  placeholder="/mnt/data/shared/media"
-                />
-              </label>
+              <div className="shr-field">
+                <span>Folder</span>
+                <div className="shr-path-row">
+                  <input
+                    type="text"
+                    value={form.path}
+                    onChange={(e) => setForm({ ...form, path: e.target.value })}
+                    placeholder="Browse, or type e.g. /mnt/<disk>/Media"
+                  />
+                  <button className="shr-btn" onClick={() => setPicking(true)}>
+                    <FolderOpen size={14} /> Browse
+                  </button>
+                </div>
+                <PathHint status={pathStatus} checking={checkingPath} />
+              </div>
 
               <label className="shr-field">
                 <span>Protocol</span>
@@ -396,14 +518,27 @@ export function ShareManager() {
               )}
             </div>
 
-            <div className="shr-wizard-footer">
-              <button className="shr-btn" onClick={() => setShowWizard(false)}>
-                Cancel
-              </button>
-              <button className="shr-btn shr-btn-primary" onClick={handleSave}>
-                {editingId ? 'Save Changes' : 'Create Share'}
-              </button>
-            </div>
+            {confirmCreate ? (
+              <div className="shr-wizard-footer shr-wizard-confirm">
+                <span>{form.path.trim()} doesn't exist. Create it?</span>
+                <button className="shr-btn" onClick={() => setConfirmCreate(false)}>
+                  Back
+                </button>
+                <button className="shr-btn shr-btn-primary" onClick={() => handleSave(true)}>
+                  Create Folder &amp; Share
+                </button>
+              </div>
+            ) : (
+              <div className="shr-wizard-footer">
+                <button className="shr-btn" onClick={() => setShowWizard(false)}>
+                  Cancel
+                </button>
+                <button className="shr-btn shr-btn-primary" onClick={() => handleSave()}>
+                  {editingId ? 'Save Changes' : 'Create Share'}
+                </button>
+              </div>
+            )}
+            </>)}
           </div>
         </div>
       )}
